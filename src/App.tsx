@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type MouseEvent, type PointerEvent } from 'react';
+import FiltrosVidro from './components/comum/FiltrosVidro';
 import { contarSolicitacoesPendentes } from './services/api';
 import { instalarPreenchimentoHover } from './utils/preenchimentoHover';
 import ClientesTela from './telas/ClientesTela';
@@ -64,6 +65,9 @@ export default function App() {
   // Fundo azul da aba ativa: um bloco só, que desliza de uma aba para a outra (PC e celular).
   const navRef = useRef<HTMLElement>(null);
   const jaMediu = useRef(false); // na primeira medida o bloco aparece no lugar, sem vir deslizando do canto
+  // Onde o dedo soltou a lente numa aba nova: ela fica ali até medir a aba nova e desliza de lá (sem
+  // voltar um quadro para a aba antiga).
+  const soltouEm = useRef<number | null>(null);
   const [indicador, setIndicador] = useState<{ x: number; y: number; w: number; h: number; animar: boolean }>();
   useLayoutEffect(() => {
     const nav = navRef.current;
@@ -73,6 +77,7 @@ export default function App() {
       if (!botao) return;
       const n = nav.getBoundingClientRect();
       const b = botao.getBoundingClientRect();
+      soltouEm.current = null;
       setIndicador({ x: b.left - n.left, y: b.top - n.top, w: b.width, h: b.height, animar: jaMediu.current });
       jaMediu.current = true;
     };
@@ -104,8 +109,115 @@ export default function App() {
     lente.animate(esticar, { ...opcoes, pseudoElement: '::after' });
   }, [aba]);
 
+  // Celular: segurar a barra e arrastar o dedo. A lente cresce, segue o dedo (esticando conforme a
+  // velocidade, como o vidro da Apple) e, ao soltar, entra na aba que estiver embaixo.
+  // Desempenho: a posição e o "esticar" da lente são escritos direto no elemento a cada quadro
+  // (requestAnimationFrame), sem setState; o App (e a tela aberta, com as listas) só re-renderiza
+  // quando começa/termina o gesto ou quando muda a aba sob o dedo.
+  const [dedo, setDedo] = useState<{ sob: AbaId | null } | null>(null);
+  const arrasto = useRef<{
+    id: number;
+    x: number; // último x do dedo (tela)
+    t: number;
+    esticar: number;
+    lenteX: number; // x da lente dentro da barra
+    quadro: number; // requestAnimationFrame em andamento
+  } | null>(null);
+  const lenteRef = useRef<HTMLSpanElement>(null);
+  const gestoTratado = useRef(false); // o pointerup já trocou a aba: ignora o click que vier atrás
+
+  /** Escreve a posição e o "esticar" na lente e vai relaxando o esticar quando o dedo para. */
+  function desenharLente() {
+    const a = arrasto.current;
+    const lente = lenteRef.current;
+    if (!a || !lente || !indicador) return;
+    lente.style.transform = `translate(${a.lenteX}px, ${indicador.y}px)`;
+    lente.style.setProperty('--esticar', a.esticar.toFixed(3));
+    a.esticar *= 0.86; // parado, o vidro volta ao normal sozinho
+    a.quadro = a.esticar > 0.002 ? requestAnimationFrame(desenharLente) : 0;
+  }
+
+  /** Aba cujo botão está sob o x da tela (a mais próxima, se o dedo sair um pouco da barra). */
+  function abaNoPonto(clientX: number): AbaId | null {
+    let melhor: { id: AbaId; d: number } | null = null;
+    navRef.current?.querySelectorAll<HTMLElement>('[data-aba]').forEach((b) => {
+      const r = b.getBoundingClientRect();
+      const d = clientX < r.left ? r.left - clientX : clientX > r.right ? clientX - r.right : 0;
+      if (!melhor || d < melhor.d) melhor = { id: b.dataset.aba as AbaId, d };
+    });
+    return (melhor as { id: AbaId } | null)?.id ?? null;
+  }
+
+  function moverDedo(clientX: number, agora: number) {
+    const nav = navRef.current;
+    const a = arrasto.current;
+    if (!nav || !a || !indicador) return;
+    const n = nav.getBoundingClientRect();
+    const margem = 6; // o padding da barra: a lente não passa da borda
+    a.lenteX = Math.min(Math.max(clientX - n.left - indicador.w / 2, margem), n.width - indicador.w - margem);
+    // Esticar: quanto mais rápido o dedo, mais a lente alonga na horizontal (suavizado entre eventos).
+    // Com "reduzir movimento" ligado, a lente só acompanha o dedo, sem esticar.
+    const semMovimento = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const dt = Math.max(agora - a.t, 1);
+    const velocidade = Math.abs(clientX - a.x) / dt; // px por ms
+    a.esticar = semMovimento ? 0 : a.esticar * 0.6 + Math.min(velocidade * 0.12, 0.22) * 0.4;
+    a.x = clientX;
+    a.t = agora;
+    if (!a.quadro) a.quadro = requestAnimationFrame(desenharLente);
+    const sob = abaNoPonto(clientX);
+    setDedo((d) => (d?.sob === sob ? d : { sob })); // re-renderiza só quando muda a aba sob o dedo
+  }
+
+  const soltarDedo = (clientX: number | null) => {
+    const a = arrasto.current;
+    if (!a) return;
+    cancelAnimationFrame(a.quadro);
+    arrasto.current = null;
+    const lente = lenteRef.current;
+    lente?.style.setProperty('--esticar', '0');
+    const alvo = clientX === null ? null : abaNoPonto(clientX);
+    if (alvo && alvo !== aba) soltouEm.current = a.lenteX;
+    if (alvo) {
+      gestoTratado.current = true;
+      setTimeout(() => (gestoTratado.current = false), 400);
+    }
+    setDedo(null);
+    if (alvo) setAba(alvo);
+    // Mesma aba: o React não mexe no transform (o valor do render não mudou), então volta a lente aqui.
+    if (lente && indicador && (!alvo || alvo === aba)) lente.style.transform = `translate(${indicador.x}px, ${indicador.y}px)`;
+  };
+
+  const eventosDoDedo = {
+    onPointerDown: (e: PointerEvent<HTMLElement>) => {
+      if (!window.matchMedia('(max-width: 760px)').matches || e.button !== 0 || arrasto.current) return;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      arrasto.current = { id: e.pointerId, x: e.clientX, t: e.timeStamp, esticar: 0, lenteX: indicador?.x ?? 0, quadro: 0 };
+      moverDedo(e.clientX, e.timeStamp);
+    },
+    onPointerMove: (e: PointerEvent<HTMLElement>) => {
+      if (arrasto.current?.id === e.pointerId) moverDedo(e.clientX, e.timeStamp);
+    },
+    onPointerUp: (e: PointerEvent<HTMLElement>) => {
+      if (arrasto.current?.id === e.pointerId) soltarDedo(e.clientX);
+    },
+    onPointerCancel: (e: PointerEvent<HTMLElement>) => {
+      if (arrasto.current?.id === e.pointerId) soltarDedo(null);
+    },
+    // Captura perdida sem pointerup (troca de app no meio do gesto): solta, senão a barra fica presa.
+    onLostPointerCapture: (e: PointerEvent<HTMLElement>) => {
+      if (arrasto.current?.id === e.pointerId) soltarDedo(null);
+    },
+    // Arrastar começando no ícone (<img>) dispararia o "arrastar imagem" do navegador, que cancela o toque.
+    onDragStart: (e: DragEvent<HTMLElement>) => e.preventDefault(),
+    // Segurar parado no Android abriria o menu da imagem ("Baixar imagem"), que também cancela o toque.
+    onContextMenu: (e: MouseEvent<HTMLElement>) => {
+      if (window.matchMedia('(max-width: 760px)').matches) e.preventDefault();
+    },
+  };
+
   return (
     <div className="layout">
+      <FiltrosVidro />
       <aside className={`sidebar ${recolhida ? 'recolhida' : ''}`}>
         {/* Tocar na logo volta para o topo da página (no celular ela é o círculo de vidro do topo). */}
         <div
@@ -125,15 +237,17 @@ export default function App() {
           <img src="/icons/circle-nodes.svg" alt="" width={26} height={26} />
           <span className="texto">Nexus</span>
         </div>
-        <nav ref={navRef}>
+        <nav ref={navRef} {...eventosDoDedo}>
           {indicador && (
             <span
-              className={`menu-indicador ${indicador.animar ? 'animar' : ''}`}
+              ref={lenteRef}
+              className={`menu-indicador ${indicador.animar ? 'animar' : ''} ${dedo ? 'segurando' : ''}`}
               aria-hidden="true"
               style={{
                 width: indicador.w,
                 height: indicador.h,
-                transform: `translate(${indicador.x}px, ${indicador.y}px)`,
+                // Segurando, quem move a lente é o desenharLente (direto no elemento).
+                transform: `translate(${arrasto.current ? arrasto.current.lenteX : (soltouEm.current ?? indicador.x)}px, ${indicador.y}px)`,
               }}
             />
           )}
@@ -144,10 +258,14 @@ export default function App() {
                 <button
                   key={item.id}
                   type="button"
-                  className={aba === item.id ? 'ativa' : ''}
+                  className={`${aba === item.id ? 'ativa' : ''} ${dedo?.sob === item.id ? 'sob-dedo' : ''}`}
                   data-aba={item.id}
                   aria-current={aba === item.id ? 'page' : undefined}
-                  onClick={() => setAba(item.id)}
+                  onClick={(e) => {
+                    // Toque/arrasto já tratado no pointerup (e.detail > 0); teclado (detail 0) passa sempre.
+                    if (e.detail > 0 && gestoTratado.current) return;
+                    setAba(item.id);
+                  }}
                   title={item.rotulo}
                 >
                   <img src={`/icons/${item.icone}`} alt="" width={18} height={18} />
