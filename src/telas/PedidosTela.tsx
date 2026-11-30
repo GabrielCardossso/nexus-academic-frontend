@@ -5,7 +5,7 @@ import ConfirmarModal from '../components/comum/ConfirmarModal';
 import Modal from '../components/comum/Modal';
 import PedidoForm from '../components/pedidos/PedidoForm';
 import PedidoCard from '../components/pedidos/PedidoCard';
-import { estaInadimplente } from '../regras';
+import { estaInadimplente, valorReservado } from '../regras';
 import {
   devolverPedido,
   excluirPedido,
@@ -151,7 +151,10 @@ export default function PedidosTela() {
             </p>
             <p>
               O pedido passa para "Pago" e não pode mais ser editado nem excluído.
-              {finalizando.modalidadePagamento === 'A_PRAZO' && ' O valor reservado volta para o limite de crédito do cliente.'}
+              {valorReservado(finalizando) > 0 &&
+                ` ${moeda.format(valorReservado(finalizando))} voltam para o limite de crédito disponível do cliente.`}
+              {finalizando.statusAprovacaoCredito === 'APROVADO' &&
+                ' Como o crédito deste pedido foi aprovado pelo Financeiro, o limite do cliente termina maior do que era antes do pedido (é o que o back faz hoje; regra em confirmação).'}
             </p>
           </>
         )}
@@ -209,8 +212,13 @@ export default function PedidosTela() {
             {listaItens(excluindo) && <p>{listaItens(excluindo)}</p>}
             <p>
               Os itens voltam ao estoque
-              {excluindo.modalidadePagamento === 'A_PRAZO' ? ' e o valor reservado volta para o limite do cliente' : ''}. O
-              pedido sai da lista. Essa ação não pode ser desfeita.
+              {valorReservado(excluindo) > 0
+                ? ` e ${moeda.format(valorReservado(excluindo))} reservados voltam para o limite do cliente`
+                : ''}
+              {excluindo.statusAprovacaoCredito === 'PENDENTE' ? ' e a solicitação de crédito sai do Financeiro' : ''}. O pedido sai da
+              lista. Essa ação não pode ser desfeita.
+              {excluindo.statusAprovacaoCredito === 'APROVADO' &&
+                ' Como o crédito deste pedido foi aprovado pelo Financeiro, o limite do cliente termina maior do que era antes do pedido (é o que o back faz hoje; regra em confirmação).'}
             </p>
           </>
         )}

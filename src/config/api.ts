@@ -41,11 +41,13 @@ export const ENDPOINTS = {
   pedidos: `${PREFIXO}/pedidos`, // POST cria, GET lista
   pedido: (id: number) => `${PREFIXO}/pedidos/${id}`, // GET detalhe, DELETE exclui
   pedidoEditar: (id: number) => `${PREFIXO}/pedidos/${id}/editar`, // PUT
-  pedidoDesconto: (id: number) => `${PREFIXO}/pedidos/${id}/desconto`, // PUT (aprovar/reprovar)
+  pedidoDesconto: (id: number) => `${PREFIXO}/pedidos/${id}/desconto`, // PUT (aprovar/reprovar; login de GERENTE)
+  pedidoCredito: (id: number) => `${PREFIXO}/pedidos/${id}/credito`, // PUT (aprovar/reprovar; login de FINANCEIRO)
   pedidoFinalizar: (id: number) => `${PREFIXO}/pedidos/${id}/finalizar`, // PUT (marca como pago)
   pedidoDevolucao: (id: number) => `${PREFIXO}/pedidos/${id}/devolucao`, // PUT (aluguel)
   pedidosVencidos: `${PREFIXO}/pedidos/vencidosEmAberto`, // GET
   pedidosSolicitacoesDesconto: `${PREFIXO}/pedidos/solicitacoesDescontoEmAberto`, // GET
+  pedidosSolicitacoesCredito: `${PREFIXO}/pedidos/solicitacoesCreditoEmAberto`, // GET
   pedidosDoCliente: `${PREFIXO}/pedidos/cliente`, // GET ?idCliente= | ?cnpjCliente= | ?emailCliente=
 };
 
@@ -56,11 +58,10 @@ export const ENDPOINTS = {
 export const USAR_DADOS_LOCAIS = true;
 
 /**
- * Pedido a prazo com desconto aguardando decisão reserva no limite o valor COM o desconto pedido
- * (pedido do Rafael, 2026-11-25). Só os dados locais têm essa regra: o back real ainda reserva o total.
- * Quando o Lucas levar a regra ao back, troque para `true`.
+ * Modo local: os colaboradores de exemplo usam a senha de VITE_SENHA_MOCK (.env), que não fica no código.
+ * false = ela não foi configurada e eles ficam sem senha (as telas de decisão avisam).
  */
-export const RESERVA_COM_DESCONTO_PENDENTE = USAR_DADOS_LOCAIS;
+export const SENHA_MOCK_CONFIGURADA = !!import.meta.env.VITE_SENHA_MOCK;
 
 /**
  * true  = na primeira vez (localStorage vazio) carrega os dados de exemplo.

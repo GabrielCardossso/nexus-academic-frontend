@@ -8,19 +8,21 @@ import type {
   ClienteSalvo,
   ModalidadePagamento,
   ProdutoStatus,
+  StatusAprovacaoCredito,
   StatusAprovacaoDesconto,
   StatusPedido,
+  TipoColaborador,
 } from '../../types';
+import { ErroApi } from '../api/http';
 import { gerarMocks } from './mocks';
 
-// "v11": modelo do back (aluguel por item, um status de pedido, desconto em fração, soft delete), o
-// pedido a prazo com desconto pendente reservando no limite o valor com o desconto pedido (valorReservado)
-// e o pedido de exemplo 11 (caso do Rafael). Dados de versões antigas ficam de lado e os de exemplo são
-// recriados: mudar os dados de exemplo pede uma versão nova, senão quem já abriu o app não os vê.
-export const CHAVE_CLIENTES = 'nexus:v11:clientes';
-export const CHAVE_PRODUTOS = 'nexus:v11:produtos';
-export const CHAVE_PEDIDOS = 'nexus:v11:pedidos';
-export const CHAVE_COLABORADORES = 'nexus:v11:colaboradores';
+// "v12": back 0e59624 (solicitação de crédito, colaborador com usuário, senha e setor, mocks de eletrônicos
+// de escritório). Dados de versões antigas ficam de lado e os de exemplo são recriados: mudar os dados de
+// exemplo pede uma versão nova, senão quem já abriu o app não os vê.
+export const CHAVE_CLIENTES = 'nexus:v12:clientes';
+export const CHAVE_PRODUTOS = 'nexus:v12:produtos';
+export const CHAVE_PEDIDOS = 'nexus:v12:pedidos';
+export const CHAVE_COLABORADORES = 'nexus:v12:colaboradores';
 
 /** Tabela produto (entity/Produto.java). O cadastro do back grava DISPONIVEL; null só em produto antigo. */
 export interface ProdutoSalvo {
@@ -34,12 +36,18 @@ export interface ProdutoSalvo {
   excluido?: boolean; // @SoftDelete
 }
 
-/** Tabela colaborador (entity/Colaborador.java). */
+/**
+ * Tabela colaborador (entity/Colaborador.java). A senha aqui fica em texto puro: é o back "de mentira"
+ * do navegador, só com dados de exemplo (o back real guarda com BCrypt). Não use senha de verdade.
+ */
 export interface ColaboradorSalvo {
   id: number;
   nome: string;
   cpf: string;
   email: string;
+  username: string;
+  password: string;
+  setor: TipoColaborador;
   excluido?: boolean; // @SoftDelete
 }
 
@@ -68,6 +76,10 @@ export interface PedidoSalvo {
   modalidadePagamento: ModalidadePagamento;
   clienteId: number;
   colaboradorDescontoId: number | null;
+  statusAprovacaoCredito: StatusAprovacaoCredito;
+  valorCreditoSolicitado: number | null;
+  dataAtualizacaoCredito: string | null;
+  colaboradorCreditoId: number | null;
   itens: ItemSalvo[];
   excluido?: boolean; // @SoftDelete (DELETE /pedidos/{id})
 }
@@ -115,9 +127,9 @@ export function substituir<T extends { id: number }>(chave: string, lista: T[], 
   return atualizado;
 }
 
-/** Erro no formato do back: a tela mostra o "detail" do ProblemDetail. */
-export function falha(detail: string): never {
-  throw new Error(detail);
+/** Erro no formato do back: a tela mostra o "detail" do ProblemDetail; o status é o mesmo do back. */
+export function falha(detail: string, status?: number): never {
+  throw new ErroApi(detail, status);
 }
 
 export type { ClienteSalvo };

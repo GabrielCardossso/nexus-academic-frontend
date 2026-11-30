@@ -1,15 +1,18 @@
-/** Pedidos e descontos: back real (/pedidos) ou dados locais, conforme USAR_DADOS_LOCAIS. */
+/** Pedidos, descontos e créditos: back real (/pedidos) ou dados locais, conforme USAR_DADOS_LOCAIS. */
 import { ENDPOINTS, USAR_DADOS_LOCAIS } from '../../config/api';
 import { estaVencido } from '../../regras';
 import type {
   ClienteCategoria,
-  DecisaoDesconto,
+  Credencial,
+  Decisao,
   ModalidadePagamento,
   Pedido,
   PedidoCriarRequest,
   PedidoEditarRequest,
+  StatusAprovacaoCredito,
   StatusAprovacaoDesconto,
   StatusPedido,
+  TipoColaborador,
 } from '../../types';
 import {
   criarPedidoLocal,
@@ -19,6 +22,7 @@ import {
   finalizarPedidoLocal,
   listarPedidosDoClienteLocal,
   listarPedidosLocal,
+  resolverCreditoLocal,
   resolverDescontoLocal,
 } from '../dadosLocais';
 import { del, get, getLista, post, put } from './http';
@@ -30,6 +34,7 @@ interface PedidoBackListar {
   valorTotal: number;
   nomeCliente: string;
   statusAprovacaoDesconto: StatusAprovacaoDesconto;
+  statusAprovacaoCredito: StatusAprovacaoCredito;
   statusPedido: StatusPedido;
 }
 /** dtos/ItemPedidoDetailResponse.java */
@@ -43,34 +48,47 @@ interface ItemBackDetalhe {
   dataVencimentoAluguel: string | null;
   dataDevolucao: string | null;
 }
-/** dtos/PedidoDetailResponse.java */
+/** dtos/ColaboradorCriarResponse.java (como vem dentro do detalhe do pedido). */
+interface ColaboradorBackResumo {
+  id: number;
+  name: string;
+  cpf: string;
+  email: string;
+  username: string;
+  tipoColaborador: TipoColaborador;
+}
+/** dtos/PedidoDetailResponse.java (não traz as datas de decisão do desconto nem do crédito). */
 interface PedidoBackDetalhe {
   id: number;
   descricao: string | null;
   valorTotal: number;
   descontoSolicitado: number;
   descontoAutorizado: number;
+  valorCreditoSolicitado: number | null;
   dataCriacao: string;
   dataVencimento: string | null;
   statusPedido: StatusPedido;
   statusAprovacaoDesconto: StatusAprovacaoDesconto;
+  statusAprovacaoCredito: StatusAprovacaoCredito;
   modalidadePagamento: ModalidadePagamento;
   cliente: { id: number; name: string; email: string; classificacao: ClienteCategoria } | null;
-  colaboradorDesconto: { id: number; name: string; cpf: string; email: string } | null;
+  colaboradorDesconto: ColaboradorBackResumo | null;
+  colaboradorCredito: ColaboradorBackResumo | null;
   itensPedido: ItemBackDetalhe[] | null;
 }
-/** dtos/SolicitacaoDescontoListarResponse.java */
-interface SolicitacaoBack {
-  id: number;
-  cnpjCliente: string;
-  valorTotal: number;
-  descontoSolicitado: number;
-}
+/** dtos/SolicitacaoDescontoListarResponse.java e SolicitacaoCreditoListarResponse.java (só contamos). */
+type SolicitacaoBack = { id: number };
 /** dtos/PedidoCriarResponse.java */
 interface PedidoBackCriarResponse {
   codigoPedido: number;
   valorTotal: number;
   nomeCliente: string;
+}
+/** dtos/ResolverSolicitacaoDescontoResponse.java e ResolverSolicitacaoCreditoResponse.java (o que a tela usa). */
+interface ResolverBackResponse {
+  id: number;
+  nomeColaborador: string;
+  valorTotal: number;
 }
 
 function doDetalhe(d: PedidoBackDetalhe): Pedido {
@@ -91,6 +109,10 @@ function doDetalhe(d: PedidoBackDetalhe): Pedido {
     clienteClassificacao: d.cliente?.classificacao,
     colaboradorDescontoId: d.colaboradorDesconto?.id,
     colaboradorDescontoNome: d.colaboradorDesconto?.name ?? null,
+    statusAprovacaoCredito: d.statusAprovacaoCredito,
+    valorCreditoSolicitado: d.valorCreditoSolicitado == null ? null : Number(d.valorCreditoSolicitado),
+    colaboradorCreditoId: d.colaboradorCredito?.id,
+    colaboradorCreditoNome: d.colaboradorCredito?.name ?? null,
     // Sem itensPedido, fica undefined: a edição cai no caminho "itens não carregados" e não mexe nos produtos.
     itens: d.itensPedido?.map((i) => ({
       produtoId: i.codigoIdProduto,
@@ -111,6 +133,7 @@ const doResumo = (p: PedidoBackListar): Pedido => ({
   clienteNome: p.nomeCliente,
   statusPedido: p.statusPedido,
   statusAprovacaoDesconto: p.statusAprovacaoDesconto,
+  statusAprovacaoCredito: p.statusAprovacaoCredito,
   dataCriacao: '',
 });
 
@@ -123,7 +146,7 @@ async function detalhar(lista: PedidoBackListar[]): Promise<Pedido[]> {
   return detalhes.map((r, i) => (r.status === 'fulfilled' ? doDetalhe(r.value) : doResumo(lista[i])));
 }
 
-/** GET /pedidos (+ detalhe de cada um). Pedido excluído não aparece. */
+/** GET /pedidos (+ detalhe de cada um). Pedido excluído não aparece; o REJEITADO aparece. */
 export async function listarPedidos(): Promise<Pedido[]> {
   if (USAR_DADOS_LOCAIS) return listarPedidosLocal();
   const lista = await getLista<PedidoBackListar>(ENDPOINTS.pedidos);
@@ -150,13 +173,20 @@ export async function listarPedidosDoCliente(cliente: ClienteDoPedido): Promise<
   return lista.length === 0 ? [] : detalhar(lista);
 }
 
-/** Quantas solicitações de desconto aguardam decisão (GET /pedidos/solicitacoesDescontoEmAberto). */
-export async function contarSolicitacoesPendentes(): Promise<number> {
+/** Quantas solicitações aguardam decisão: desconto (gerente) e crédito (financeiro). Contador do menu. */
+export async function contarSolicitacoesPendentes(): Promise<{ descontos: number; creditos: number }> {
   if (USAR_DADOS_LOCAIS) {
-    return (await listarPedidosLocal()).filter((p) => p.statusPedido === 'PENDENTE' && p.statusAprovacaoDesconto === 'PENDENTE')
-      .length;
+    const pendentes = (await listarPedidosLocal()).filter((p) => p.statusPedido === 'PENDENTE');
+    return {
+      descontos: pendentes.filter((p) => p.statusAprovacaoDesconto === 'PENDENTE').length,
+      creditos: pendentes.filter((p) => p.statusAprovacaoCredito === 'PENDENTE').length,
+    };
   }
-  return (await getLista<SolicitacaoBack>(ENDPOINTS.pedidosSolicitacoesDesconto)).length;
+  const [descontos, creditos] = await Promise.all([
+    getLista<SolicitacaoBack>(ENDPOINTS.pedidosSolicitacoesDesconto),
+    getLista<SolicitacaoBack>(ENDPOINTS.pedidosSolicitacoesCredito),
+  ]);
+  return { descontos: descontos.length, creditos: creditos.length };
 }
 
 /** POST /pedidos */
@@ -193,7 +223,7 @@ export async function devolverPedido(id: number): Promise<void> {
   await put(ENDPOINTS.pedidoDevolucao(id));
 }
 
-/** DELETE /pedidos/{id}: só pendente; o pedido some da listagem. */
+/** DELETE /pedidos/{id}: só pendente e não vencido; o pedido some da listagem. */
 export async function excluirPedido(id: number): Promise<void> {
   if (USAR_DADOS_LOCAIS) {
     await excluirPedidoLocal(id);
@@ -202,14 +232,30 @@ export async function excluirPedido(id: number): Promise<void> {
   await del(ENDPOINTS.pedido(id));
 }
 
-/** PUT /pedidos/{id}/desconto: { idColaborador, statusAprovacaoDesconto }. */
-export async function resolverDesconto(pedidoId: number, idColaborador: number, decisao: DecisaoDesconto): Promise<void> {
-  if (USAR_DADOS_LOCAIS) {
-    await resolverDescontoLocal(pedidoId, idColaborador, decisao);
-    return;
-  }
-  await put(ENDPOINTS.pedidoDesconto(pedidoId), {
-    idColaborador,
-    statusAprovacaoDesconto: decisao,
-  });
+/** Resultado de uma decisão: quem decidiu (o dono do usuário informado) e o total do pedido depois. */
+export interface ResultadoDecisao {
+  nomeColaborador: string;
+  valorTotal: number;
+}
+
+/**
+ * PUT /pedidos/{id}/desconto { statusAprovacaoDesconto }, com usuário e senha de um GERENTE (HTTP Basic).
+ * Quem decidiu é o dono do usuário: o back grava ele em colaboradorDesconto. 401 = usuário/senha errados,
+ * 403 = não é gerente.
+ */
+export async function resolverDesconto(pedidoId: number, decisao: Decisao, credencial: Credencial): Promise<ResultadoDecisao> {
+  if (USAR_DADOS_LOCAIS) return resolverDescontoLocal(pedidoId, decisao, credencial);
+  const r = await put<ResolverBackResponse>(ENDPOINTS.pedidoDesconto(pedidoId), { statusAprovacaoDesconto: decisao }, credencial);
+  return { nomeColaborador: r.nomeColaborador, valorTotal: Number(r.valorTotal) };
+}
+
+/**
+ * PUT /pedidos/{id}/credito { statusAprovacaoCredito }, com usuário e senha de alguém do FINANCEIRO.
+ * Aprovado: o pedido segue e o limite disponível do cliente vai a 0. Reprovado: o pedido vira REJEITADO
+ * e os produtos voltam ao estoque.
+ */
+export async function resolverCredito(pedidoId: number, decisao: Decisao, credencial: Credencial): Promise<ResultadoDecisao> {
+  if (USAR_DADOS_LOCAIS) return resolverCreditoLocal(pedidoId, decisao, credencial);
+  const r = await put<ResolverBackResponse>(ENDPOINTS.pedidoCredito(pedidoId), { statusAprovacaoCredito: decisao }, credencial);
+  return { nomeColaborador: r.nomeColaborador, valorTotal: Number(r.valorTotal) };
 }

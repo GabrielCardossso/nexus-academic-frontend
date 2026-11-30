@@ -1,14 +1,14 @@
 import { useState, type FormEvent, type KeyboardEvent } from 'react';
-import { RESERVA_COM_DESCONTO_PENDENTE } from '../../config/api';
 import { criarPedido, editarPedido } from '../../services/api';
 import Selecao from '../comum/Selecao';
 import {
+  creditoParaPrazo,
   DESCONTO_VIP,
   descontoNaCriacao,
-  descontoAutorizadoNaDecisao,
   descontoNaEdicao,
   erroDataFutura,
   hojeAAAAMMDD,
+  MSG_EDICAO_SEM_PRAZO,
   MSG_INADIMPLENTE_NAO_AUMENTA,
   MSG_INADIMPLENTE_SEM_DESCONTO,
   MSG_INADIMPLENTE_SEM_PRAZO,
@@ -18,7 +18,7 @@ import {
   subtotalDe,
   totalComDesconto,
   valorItem,
-  valorParaLimite,
+  valorReservado,
   type EstadoDesconto,
 } from '../../regras';
 import type {
@@ -78,12 +78,15 @@ export default function PedidoForm({
   const [enviando, setEnviando] = useState(false);
 
   const eraAPrazo = original?.modalidadePagamento === 'A_PRAZO';
-  // TRAVA DO FRONT: pedido que já tem vencimento não muda o vencimento na edição (senão daria para adiar a
-  // dívida). Olha a data e não a modalidade atual: o back guarda o vencimento quando o pedido vai para à vista,
-  // e voltar para a prazo numa segunda edição não pode liberar uma data nova.
+  // Na edição o vencimento não muda: o PedidoEditarRequest do back não recebe data. O pedido a prazo
+  // continua com a que tem; o pedido à vista não tem nenhuma e por isso não vira a prazo (o back responderia
+  // "precisam de uma data de vencimento"; bug avisado ao Lucas).
   const vencimentoTravado = editando && !!original!.dataVencimento;
-  // A prazo → à vista: o back mantém o vencimento e devolve ao limite o valor reservado.
+  const semPrazoNaEdicao = editando && !original!.dataVencimento;
+  // A prazo → à vista: o back apaga o vencimento, cancela a solicitação de crédito e devolve ao limite o
+  // que o pedido reservava. Depois disso o pedido não volta para a prazo na edição.
   const saiDoAPrazo = eraAPrazo && modalidade === 'A_VISTA';
+  const creditoOriginal = original?.statusAprovacaoCredito;
 
   // ---------- Cliente ----------
   // O back não muda o cliente na edição. Cliente desativado não entra em pedido novo.
@@ -93,17 +96,10 @@ export default function PedidoForm({
   const cliente = editando ? clientesEscolha[0] : clientesEscolha.find((c) => String(c.id) === clienteId);
   const categoria = cliente?.categoria ?? original?.clienteClassificacao ?? 'NORMAL';
   const inadimplente = !!cliente?.inadimplente;
-  // Na edição de um pedido a prazo, o que ele reserva volta para o limite antes de reservar o novo (com desconto
-  // pendente, a reserva é o valor com o desconto pedido: valorParaLimite).
-  const reservaOriginal =
-    original?.itens && original.descontoSolicitado !== undefined && original.descontoAutorizado !== undefined
-      ? valorParaLimite(subtotalDe(original.itens), {
-          descontoSolicitado: original.descontoSolicitado,
-          descontoAutorizado: original.descontoAutorizado,
-          statusAprovacaoDesconto: original.statusAprovacaoDesconto,
-        })
-      : (original?.valorTotal ?? 0);
-  const limiteDisponivel = (cliente?.limiteCredito ?? 0) + (eraAPrazo ? reservaOriginal : 0);
+  // Na edição de um pedido a prazo, o que ele reserva volta para o limite antes de conferir o total novo
+  // (com o crédito aguardando o Financeiro, nada estava reservado).
+  const reservaOriginal = original ? valorReservado(original) : 0;
+  const limiteDisponivel = (cliente?.limiteCredito ?? 0) + reservaOriginal;
 
   // ---------- Produtos ----------
   // Na edição, o estoque que este pedido segura volta para a conta (menos aluguel já devolvido).
@@ -189,13 +185,10 @@ export default function PedidoForm({
   const subtotal = enviarItens ? subtotalDe(itensPrevia) : subtotalDe(original?.itens ?? []);
   const total = desconto ? totalComDesconto(subtotal, desconto.descontoAutorizado) : subtotal;
   const totalMudou = editando && temPrevia && total !== original!.valorTotal;
-  // Com desconto aguardando decisão, o limite é conferido com o valor com o desconto pedido (pedido do Rafael).
-  const reserva = desconto ? valorParaLimite(subtotal, desconto) : total;
-  const noLimite = temPrevia && modalidade === 'A_PRAZO' && !!cliente;
-  const acimaDoLimite = noLimite && reserva > limiteDisponivel;
-  const cabeSoComDesconto = noLimite && !acimaDoLimite && total > limiteDisponivel;
-  // Se reprovar: o VIP volta aos 5%, o Normal fica com o que já tinha autorizado (regra do back).
-  const totalSeReprovar = desconto ? totalComDesconto(subtotal, descontoAutorizadoNaDecisao(desconto, false, categoria)) : total;
+  // A prazo acima do limite disponível não é recusado: vira solicitação de crédito para o Financeiro (o total
+  // conta sem o desconto que ainda espera o gerente, como no back).
+  const credito = temPrevia && modalidade === 'A_PRAZO' && !!cliente ? creditoParaPrazo(total, limiteDisponivel) : null;
+  const vaiParaFinanceiro = credito?.statusAprovacaoCredito === 'PENDENTE';
   // TRAVA DO FRONT: inadimplente continuando a prazo não pode aumentar o total (seria uma compra nova a prazo).
   const inadimplenteAumenta = temPrevia && eraAPrazo && inadimplente && modalidade === 'A_PRAZO' && total > original!.valorTotal;
 
@@ -235,34 +228,29 @@ export default function PedidoForm({
       }
     }
     if (inadimplente && modalidade === 'A_PRAZO' && !eraAPrazo) return setErro(MSG_INADIMPLENTE_SEM_PRAZO);
-    if (modalidade === 'A_PRAZO' && !vencimentoTravado) {
+    if (modalidade === 'A_PRAZO' && semPrazoNaEdicao) return setErro(MSG_EDICAO_SEM_PRAZO);
+    if (modalidade === 'A_PRAZO' && !editando) {
       const erroData = erroDataFutura(dataVencimento, 'a data de vencimento do pedido');
       if (erroData) return setErro(erroData);
     }
     if (inadimplenteAumenta) return setErro(MSG_INADIMPLENTE_NAO_AUMENTA);
-    // O back recusaria com uma mensagem confusa ("O limite de crédito de : ... não cobre"): barra aqui com o motivo.
-    // Na edição, o back devolve o que o pedido reservava e reserva de novo; com o limite negativo (desconto
-    // reprovado), nem mudar só a descrição passa enquanto for a prazo.
-    if (acimaDoLimite) {
-      return setErro(
-        `O limite de crédito disponível do cliente (${moeda.format(limiteDisponivel)}) não cobre este pedido a prazo (${moeda.format(reserva)}). ` +
-          (editando ? 'Mude para à vista, reduza o pedido ou finalize um pedido a prazo do cliente.' : 'Mude para à vista ou reduza o pedido.'),
-      );
-    }
 
     setEnviando(true);
     onEnviando(true);
+    const paraFinanceiro = vaiParaFinanceiro
+      ? ` Passou do limite: a solicitação de crédito de ${moeda.format(credito!.valorCreditoSolicitado!)} foi para o Financeiro.`
+      : '';
     try {
       if (original) {
+        // Edição parcial: só vai o que mudou (o back mantém o resto). O vencimento não vai: o back não recebe.
         const corpo: PedidoEditarRequest = {
           descricao: descricao.trim(),
           modalidadePagamento: modalidade,
-          ...(modalidade === 'A_PRAZO' && !vencimentoTravado ? { dataVencimento } : {}),
           ...(enviarDesconto ? { descontoSolicitado: fracao } : {}),
           ...(itensMudaram ? { itensPedido: itensParaEnviar() } : {}),
         };
         await editarPedido(original.id, corpo);
-        onSalvo(`Pedido #${original.id} atualizado!`);
+        onSalvo(`Pedido #${original.id} atualizado!${paraFinanceiro}`);
       } else {
         const r = await criarPedido({
           CNPJcliente: cliente!.cnpj,
@@ -272,7 +260,7 @@ export default function PedidoForm({
           ...(modalidade === 'A_PRAZO' ? { dataVencimento } : {}),
           ...(descricao.trim() ? { descricao: descricao.trim() } : {}),
         });
-        onSalvo(`Pedido #${r.id} realizado! Total: ${moeda.format(r.valorTotal)}.`);
+        onSalvo(`Pedido #${r.id} realizado! Total: ${moeda.format(r.valorTotal)}.${paraFinanceiro}`);
       }
     } catch (err) {
       setErro((err as Error).message);
@@ -445,8 +433,14 @@ export default function PedidoForm({
               {
                 valor: 'A_PRAZO',
                 rotulo: 'A prazo',
-                detalhe: vencimentoTravado ? 'vencimento mantido' : inadimplente ? 'indisponível (inadimplente)' : 'escolha o vencimento',
-                desabilitada: inadimplente && !eraAPrazo,
+                detalhe: vencimentoTravado
+                  ? 'vencimento mantido'
+                  : semPrazoNaEdicao
+                    ? 'indisponível na edição'
+                    : inadimplente
+                      ? 'indisponível (inadimplente)'
+                      : 'escolha o vencimento',
+                desabilitada: (inadimplente && !eraAPrazo) || semPrazoNaEdicao,
               },
             ]}
           />
@@ -494,8 +488,8 @@ export default function PedidoForm({
       {!descontoBloqueado && (cliente || editando) && (
         <p className="dica">
           {categoria === 'VIP'
-            ? `Cliente VIP: sem pedir ou pedindo 5%, recebe ${percentual(DESCONTO_VIP)} na hora. 10% ou 15% precisam da aprovação de um colaborador e, enquanto isso, o pedido fica sem desconto; se reprovado, volta a 5%.`
-            : 'Cliente Normal: pode pedir 5% ou 10%, sempre com a aprovação de um colaborador.'}
+            ? `Cliente VIP: sem pedir ou pedindo 5%, recebe ${percentual(DESCONTO_VIP)} na hora. 10% ou 15% precisam da aprovação de um gerente e, enquanto isso, o pedido fica sem desconto; se reprovado, volta a 5%.`
+            : 'Cliente Normal: pode pedir 5% ou 10%, sempre com a aprovação de um gerente.'}
         </p>
       )}
       {editando &&
@@ -526,36 +520,54 @@ export default function PedidoForm({
               <span>{moeda.format(total)}</span>
             </strong>
             <span>Desconto: {ROTULO_STATUS_DESCONTO[desconto!.statusAprovacaoDesconto]}</span>
+            {credito && (
+              <span>Crédito: {vaiParaFinanceiro ? 'vai para o Financeiro' : 'cabe no limite disponível'}</span>
+            )}
           </>
         ) : (
           <span>{editando ? 'O back recalcula o total ao salvar.' : 'Escolha o cliente e os produtos para ver o total.'}</span>
         )}
         <span>O pedido fica pendente até alguém clicar em "Finalizar" (registra o pagamento).</span>
       </div>
-      {modalidade === 'A_PRAZO' && (
+      {modalidade === 'A_PRAZO' && !vaiParaFinanceiro && (
         <p className="dica">
-          {RESERVA_COM_DESCONTO_PENDENTE && desconto?.statusAprovacaoDesconto === 'PENDENTE'
-            ? 'Enquanto o desconto aguarda decisão, fica reservado no limite de crédito o valor com o desconto pedido; depois, o total decidido, até ser finalizado.'
-            : 'O total fica reservado no limite de crédito do cliente até ser finalizado.'}
+          A prazo: o total sai do limite de crédito disponível do cliente e volta quando o pedido é finalizado (pago). Se o
+          total passar do limite, o pedido vai para o Financeiro como solicitação de crédito.
         </p>
       )}
-      {cabeSoComDesconto && (
+      {vaiParaFinanceiro && (
         <p className="aviso">
-          Sem o desconto pedido, o total ({moeda.format(total)}) passa do limite disponível ({moeda.format(limiteDisponivel)}). O
-          pedido entra porque, com o desconto pedido, fica em {moeda.format(reserva)}.{' '}
-          {totalSeReprovar > limiteDisponivel
-            ? `Se o desconto for reprovado, o total fica em ${moeda.format(totalSeReprovar)} e o limite do cliente fica negativo em ${moeda.format(totalSeReprovar - limiteDisponivel)}.`
-            : `Se o desconto for reprovado, o total fica em ${moeda.format(totalSeReprovar)} e ainda cabe no limite.`}
+          O total ({moeda.format(total)}) passa do limite disponível do cliente ({moeda.format(limiteDisponivel)}) em{' '}
+          <strong>{moeda.format(credito!.valorCreditoSolicitado!)}</strong>. O pedido{' '}
+          {editando ? 'continua' : 'é criado'}, mas vai para o Financeiro como solicitação de crédito: até a decisão, não pode ser
+          finalizado. Se o crédito for reprovado, o pedido é rejeitado e os produtos voltam ao estoque.
+          {desconto?.statusAprovacaoDesconto === 'PENDENTE' && ' O total conta sem o desconto pedido, que ainda espera um gerente.'}
+        </p>
+      )}
+      {editando && eraAPrazo && modalidade === 'A_PRAZO' && creditoOriginal === 'APROVADO' && (
+        <p className="aviso">
+          O crédito deste pedido já foi aprovado pelo Financeiro. Ao salvar, o limite é conferido de novo com o total novo:
+          {vaiParaFinanceiro
+            ? ' como passa do limite, vira uma nova solicitação de crédito.'
+            : ' cabendo no limite, o pedido segue sem precisar de nova aprovação.'}
+        </p>
+      )}
+      {editando && eraAPrazo && modalidade === 'A_PRAZO' && creditoOriginal === 'PENDENTE' && !vaiParaFinanceiro && temPrevia && (
+        <p className="aviso">
+          Com o total novo o pedido cabe no limite: a solicitação de crédito sai do Financeiro e o total passa a ser reservado
+          no limite do cliente.
         </p>
       )}
       {vencimentoTravado && modalidade === 'A_PRAZO' && (
         <p className="dica">O vencimento do pedido não muda na edição (fica {dataBR(original!.dataVencimento)}).</p>
       )}
+      {semPrazoNaEdicao && <p className="dica">{MSG_EDICAO_SEM_PRAZO}</p>}
       {saiDoAPrazo && (
         <p className="aviso">
-          Atenção: indo para à vista, {moeda.format(reservaOriginal)} reservados voltam para o limite do cliente, mas o
-          vencimento {dataBR(original!.dataVencimento)} continua no pedido (regra do back): se ele não for finalizado até lá, o
-          cliente fica inadimplente.
+          Atenção: indo para à vista, o vencimento {dataBR(original!.dataVencimento)} sai do pedido
+          {reservaOriginal > 0 ? ` e ${moeda.format(reservaOriginal)} reservados voltam para o limite do cliente` : ''}
+          {creditoOriginal === 'PENDENTE' ? ', e a solicitação de crédito sai do Financeiro' : ''}. Depois disso o pedido não
+          volta para a prazo na edição.
         </p>
       )}
       {totalMudou && (
@@ -568,13 +580,6 @@ export default function PedidoForm({
         <p className="msg erro">
           Este pedido tem aluguel já devolvido: não dá para mudar os produtos (o back recriaria o item como não devolvido e
           baixaria o estoque de novo).
-        </p>
-      )}
-      {acimaDoLimite && (
-        <p className="msg erro">
-          {reserva < total
-            ? `Mesmo com o desconto pedido (${moeda.format(reserva)}), o pedido passa do limite disponível (${moeda.format(limiteDisponivel)}).`
-            : 'Total acima do limite de crédito do cliente.'}
         </p>
       )}
       {inadimplenteAumenta && <p className="msg erro">{MSG_INADIMPLENTE_NAO_AUMENTA}</p>}

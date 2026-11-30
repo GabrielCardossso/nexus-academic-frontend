@@ -4,10 +4,11 @@ import { instalarPreenchimentoHover } from './utils/preenchimentoHover';
 import ClientesTela from './telas/ClientesTela';
 import ColaboradoresTela from './telas/ColaboradoresTela';
 import DescontosTela from './telas/DescontosTela';
+import FinanceiroTela from './telas/FinanceiroTela';
 import PedidosTela from './telas/PedidosTela';
 import ProdutosTela from './telas/ProdutosTela';
 
-type AbaId = 'clientes' | 'produtos' | 'pedidos' | 'colaboradores' | 'descontos';
+type AbaId = 'clientes' | 'produtos' | 'pedidos' | 'colaboradores' | 'descontos' | 'financeiro';
 
 // Menu lateral: grupos com seus itens
 const MENU: { grupo: string; itens: { id: AbaId; rotulo: string; icone: string }[] }[] = [
@@ -24,6 +25,7 @@ const MENU: { grupo: string; itens: { id: AbaId; rotulo: string; icone: string }
     itens: [
       { id: 'colaboradores', rotulo: 'Colaboradores', icone: 'user-check.svg' },
       { id: 'descontos', rotulo: 'Descontos', icone: 'percent.svg' },
+      { id: 'financeiro', rotulo: 'Financeiro', icone: 'credit-card.svg' },
     ],
   },
 ];
@@ -31,13 +33,15 @@ const MENU: { grupo: string; itens: { id: AbaId; rotulo: string; icone: string }
 export default function App() {
   const [aba, setAba] = useState<AbaId>('clientes');
   const [recolhida, setRecolhida] = useState(false); // menu lateral só com ícones
-  const [descontosPendentes, setDescontosPendentes] = useState(0); // contador no menu
+  // Contadores no menu: descontos (gerente) e créditos (financeiro) aguardando decisão.
+  const [pendentes, setPendentes] = useState<Partial<Record<AbaId, number>>>({});
 
   const atualizarContador = useCallback(async () => {
     try {
-      setDescontosPendentes(await contarSolicitacoesPendentes());
+      const { descontos, creditos } = await contarSolicitacoesPendentes();
+      setPendentes({ descontos, financeiro: creditos });
     } catch {
-      setDescontosPendentes(0); // back fora do ar: não mostra contador
+      setPendentes({}); // back fora do ar: não mostra contador
     }
   }, []);
 
@@ -73,7 +77,7 @@ export default function App() {
       jaMediu.current = true;
     };
     medir();
-    // Recolher o menu, girar o celular ou o contador de descontos mudam o tamanho dos botões.
+    // Recolher o menu, girar o celular ou os contadores (descontos e financeiro) mudam o tamanho dos botões.
     const observador = new ResizeObserver(medir);
     observador.observe(nav);
     nav.querySelectorAll('button').forEach((b) => observador.observe(b));
@@ -148,9 +152,9 @@ export default function App() {
                 >
                   <img src={`/icons/${item.icone}`} alt="" width={18} height={18} />
                   <span className="texto">{item.rotulo}</span>
-                  {item.id === 'descontos' && descontosPendentes > 0 && (
-                    <span className="contador" aria-label={`${descontosPendentes} pendentes`}>
-                      {descontosPendentes}
+                  {(pendentes[item.id] ?? 0) > 0 && (
+                    <span className="contador" aria-label={`${pendentes[item.id]} pendentes`}>
+                      {pendentes[item.id]}
                     </span>
                   )}
                 </button>
@@ -180,6 +184,7 @@ export default function App() {
         {aba === 'pedidos' && <PedidosTela />}
         {aba === 'colaboradores' && <ColaboradoresTela />}
         {aba === 'descontos' && <DescontosTela onPendentesMudou={atualizarContador} />}
+        {aba === 'financeiro' && <FinanceiroTela onPendentesMudou={atualizarContador} />}
       </main>
     </div>
   );
