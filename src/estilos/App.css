@@ -1161,19 +1161,57 @@ button.selecao-limpar:hover {
   }
 
   /* ---- Receita do vidro ---- */
+  /* No estilo da Central de Controle do iPhone (iOS 26):
+     - corpo: o que passa atrás bem desfocado e saturado, então a cor do fundo atravessa o vidro, com
+       quase nada de branco por cima (o vidro é transparente, não leitoso);
+     - bolha: o centro limpo e as bordas um pouco mais claras (degradê radial), como uma gota;
+     - luz: reflexo fino nas duas diagonais (em cima à esquerda, de onde vem a luz, e embaixo à direita,
+       a luz saindo pelo outro lado), um contorno claro de meio pixel e sombra externa bem leve;
+     - borda colorida: o anel do ::after mostra o fundo ainda mais saturado (lá embaixo).
+     Nos navegadores Chromium o fundo também entorta nas bordas (refração, ver abaixo). */
   .sidebar nav::before,
   .menu-indicador::before,
   .marca,
   .topo > button.destaque {
-    background: rgba(255, 255, 255, 0.14);
-    -webkit-backdrop-filter: blur(10px) saturate(1.8);
-    backdrop-filter: blur(10px) saturate(1.8);
+    background:
+      radial-gradient(120% 120% at 50% 50%, rgba(255, 255, 255, 0) 55%, rgba(255, 255, 255, 0.22) 100%),
+      rgba(255, 255, 255, 0.06);
+    -webkit-backdrop-filter: blur(9px) saturate(2) brightness(1.06);
+    backdrop-filter: blur(9px) saturate(2) brightness(1.06);
     box-shadow:
-      inset 0 1.5px 1px rgba(255, 255, 255, 0.9),
-      inset 0 -1px 1px rgba(255, 255, 255, 0.45),
-      inset 0 0 0 1px rgba(255, 255, 255, 0.35),
-      0 0 0 0.5px rgba(15, 23, 42, 0.1),
-      0 8px 22px rgba(15, 23, 42, 0.16);
+      inset 1.5px 1.5px 0.5px -0.5px rgba(255, 255, 255, 0.95),
+      inset -1.5px -1.5px 0.5px -0.5px rgba(255, 255, 255, 0.7),
+      inset 0 0 0 0.5px rgba(255, 255, 255, 0.55),
+      inset 0 0 12px rgba(255, 255, 255, 0.18),
+      0 0 0 0.5px rgba(15, 23, 42, 0.08),
+      0 6px 16px rgba(15, 23, 42, 0.1);
+  }
+
+  /* Refração: só com a classe .refracao no <html>, que o FiltrosVidro.tsx põe nos navegadores
+     Chromium (Chrome, Edge, Android). O Safari diz que aceita url() no backdrop-filter, mas não desenha
+     o filtro SVG e descarta o efeito inteiro, desfoque junto: lá vale a receita de cima. */
+  .refracao .marca,
+  .refracao .topo > button.destaque {
+    backdrop-filter: url(#vidro-circulo) blur(5px) saturate(2) brightness(1.06);
+  }
+
+  .refracao .sidebar nav::before {
+    backdrop-filter: url(#vidro-barra) blur(6px) saturate(2) brightness(1.06);
+  }
+
+  /* Segurar a barra e arrastar: o navegador não rola nem seleciona texto, quem trata é o App.tsx. */
+  .sidebar nav {
+    touch-action: none;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+
+  /* O ícone não recebe o toque (quem recebe é o botão): segurar parado no Android abriria o menu
+     "Baixar imagem", e arrastar começando nele dispararia o arrastar-imagem; os dois cancelam o gesto. */
+  .sidebar nav img {
+    pointer-events: none;
+    -webkit-user-drag: none;
   }
 
   .sidebar nav::after,
@@ -1185,8 +1223,8 @@ button.selecao-limpar:hover {
     padding: 2px; /* espessura da borda */
     border-radius: 999px;
     pointer-events: none;
-    -webkit-backdrop-filter: blur(3px) saturate(2) brightness(1.15);
-    backdrop-filter: blur(3px) saturate(2) brightness(1.15);
+    -webkit-backdrop-filter: blur(4px) saturate(3) brightness(1.2);
+    backdrop-filter: blur(4px) saturate(3) brightness(1.2);
     -webkit-mask:
       linear-gradient(#000 0 0) content-box,
       linear-gradient(#000 0 0);
@@ -1300,9 +1338,17 @@ button.selecao-limpar:hover {
     position: absolute;
     inset: -9px -3px;
     border-radius: 999px;
-    background: rgba(255, 255, 255, 0.22);
-    -webkit-backdrop-filter: blur(2px) saturate(1.8) brightness(1.08);
-    backdrop-filter: blur(2px) saturate(1.8) brightness(1.08);
+    /* A lente fica por cima do vidro da barra: só clareia e satura um pouco mais, sem desfocar de novo. */
+    background:
+      radial-gradient(120% 120% at 50% 50%, rgba(255, 255, 255, 0) 50%, rgba(255, 255, 255, 0.3) 100%),
+      rgba(255, 255, 255, 0.1);
+    -webkit-backdrop-filter: saturate(1.6) brightness(1.08);
+    backdrop-filter: saturate(1.6) brightness(1.08);
+  }
+
+  /* Lupa: entorta o que passa atrás (só nos navegadores Chromium, como a barra). */
+  .refracao .menu-indicador::before {
+    backdrop-filter: url(#vidro-lente) saturate(1.6) brightness(1.08);
   }
 
   .menu-indicador::after {
@@ -1315,6 +1361,28 @@ button.selecao-limpar:hover {
       transform 0.5s cubic-bezier(0.34, 1.4, 0.64, 1),
       width 0.5s cubic-bezier(0.34, 1.4, 0.64, 1),
       height 0.5s cubic-bezier(0.34, 1.4, 0.64, 1);
+  }
+
+  /* Segurando: a lente vai junto com o dedo (sem atraso), cresce e estica conforme a velocidade
+     (--esticar, calculado no App.tsx). Ao soltar, volta com mola para o tamanho normal. */
+  .menu-indicador.animar.segurando {
+    transition: none;
+  }
+
+  .menu-indicador::before,
+  .menu-indicador::after {
+    transition: transform 0.45s cubic-bezier(0.34, 1.6, 0.5, 1);
+  }
+
+  .menu-indicador.segurando::before,
+  .menu-indicador.segurando::after {
+    transform: scale(calc(1.16 + var(--esticar, 0)), calc(1.16 - var(--esticar, 0) * 0.7));
+    transition: transform 0.16s ease-out;
+  }
+
+  /* A aba sob o dedo acende, para saber onde a lente vai entrar. */
+  .sidebar nav button.sob-dedo img {
+    opacity: 1;
   }
 
   /* ---- Logo (topo à esquerda) e "+ Novo ..." (topo à direita): círculos de vidro flutuantes ---- */
@@ -1383,7 +1451,8 @@ button.selecao-limpar:hover {
     right: 16px;
     font-size: 0; /* esconde o texto; leitor de tela continua lendo "+ Novo ..." */
     color: #0f172a;
-    background-image: none;
+    /* tira o degradê azul do PC, mas mantém a bolha de vidro da receita */
+    background-image: radial-gradient(120% 120% at 50% 50%, rgba(255, 255, 255, 0) 55%, rgba(255, 255, 255, 0.22) 100%);
     /* Soltar o dedo: o vidro volta com mola (passa do ponto e assenta). */
     transition:
       transform 0.55s cubic-bezier(0.34, 1.8, 0.5, 1),
@@ -1437,6 +1506,8 @@ button.selecao-limpar:hover {
 
 @media (max-width: 760px) and (prefers-reduced-motion: reduce) {
   .menu-indicador.animar,
+  .menu-indicador::before,
+  .menu-indicador::after,
   .sidebar nav img,
   .marca,
   .marca::after,
