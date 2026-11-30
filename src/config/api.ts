@@ -52,10 +52,17 @@ export const ENDPOINTS = {
 };
 
 /**
- * true  = salva/lê do localStorage do navegador (o "back" de mentira em services/dadosLocais).
- * false = usa o back-end real (API_BASE_URL + ENDPOINTS acima).
+ * De onde vêm os dados. Escolha no arquivo ".env" (VITE_FONTE_DADOS), sem mexer no código:
+ *  - "local" (padrão, ou sem a variável): salva/lê do localStorage do navegador (o "back" de mentira em
+ *    services/dadosLocais). Não precisa de back nem de banco.
+ *  - "back": usa o back-end real (API_BASE_URL + ENDPOINTS acima, pelo proxy do Vite).
+ * Depois de mudar o .env, reinicie o "npm run dev" (o Vite só lê o .env ao subir).
  */
-export const USAR_DADOS_LOCAIS = true;
+const FONTE_DADOS = String(import.meta.env.VITE_FONTE_DADOS ?? 'local').trim().toLowerCase();
+if (FONTE_DADOS !== 'local' && FONTE_DADOS !== 'back') {
+  console.warn(`VITE_FONTE_DADOS="${FONTE_DADOS}" não é "local" nem "back": usando os dados locais.`);
+}
+export const USAR_DADOS_LOCAIS = FONTE_DADOS !== 'back';
 
 /**
  * Modo local: os colaboradores de exemplo usam a senha de VITE_SENHA_MOCK (.env), que não fica no código.

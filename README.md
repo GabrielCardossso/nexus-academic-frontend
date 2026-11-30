@@ -39,7 +39,7 @@ cd nexus-academic-frontend
 # 2. Instalar as dependências
 npm install
 
-# 3. Criar o arquivo de ambiente (veja "Configuração"; no modo local, preencha VITE_SENHA_MOCK)
+# 3. Criar o arquivo de ambiente (veja "Configuração": dados locais ou back, e VITE_SENHA_MOCK)
 cp .env.example .env
 
 # 4. Rodar em modo de desenvolvimento
@@ -57,17 +57,20 @@ npm run preview   # serve localmente a versão gerada pelo build
 
 <img src="./.github/readme/secao-03-configuracao.svg" width="100%" alt="Configuração" />
 
-O endereço do back-end fica no arquivo `.env`, que **não vai para o Git** (use o `.env.example` como modelo):
+Tudo o que muda de uma máquina para outra fica no arquivo `.env`, que **não vai para o Git** (o modelo comentado é o `.env.example`). Depois de mudar o `.env`, **reinicie o `npm run dev`**: o Vite só lê o arquivo ao subir.
 
-```env
-VITE_PROXY_BACK=http://localhost:8080
-```
+| Variável | Para que serve | Valor |
+|---|---|---|
+| `VITE_FONTE_DADOS` | De onde vêm os dados | `local` (padrão): dados de exemplo no navegador, sem back. `back`: back-end real. |
+| `VITE_PROXY_BACK` | Endereço do back que o proxy do `npm run dev` usa | `http://localhost:8080` (padrão do back) |
+| `VITE_API_URL` | Chamar o back direto, sem o proxy (ex.: build publicado) | vazio no desenvolvimento |
+| `VITE_SENHA_MOCK` | Senha dos colaboradores de exemplo **no modo local** | a senha padrão do seed do back (ver "Onde ficam as senhas") |
 
-No `npm run dev`, o front usa um **proxy**: chama `/api/v1/...` no próprio endereço e o Vite repassa para o `VITE_PROXY_BACK`. Sem o `.env`, o proxy aponta para `http://localhost:8080`. Abra o front em `http://localhost:5173` (a porta é fixa no `vite.config.ts`): o CORS do back só libera essa origem, e o navegador manda a origem também pelo proxy, então em outra porta cadastrar, editar e excluir dão erro 403.
+No `npm run dev`, o front usa um **proxy**: chama `/api/v1/...` no próprio endereço e o Vite repassa para o `VITE_PROXY_BACK` (`vite.config.ts`). O CORS do back só libera a origem `http://localhost:5173`, então a porta do front é fixa e o proxy se apresenta ao back com essa origem; assim dá para abrir o front também pelo celular (`npm run dev -- --host` e o endereço "Network" que o Vite mostrar).
 
-Para chamar o back direto (sem o proxy, por exemplo no build), defina `VITE_API_URL=http://endereco-do-back`. O **CORS** do back libera só a origem `http://localhost:5173`; outro endereço do front (como o de produção) precisa ser incluído no `SecurityConf` do back. Essa configuração só vale com `USAR_DADOS_LOCAIS = false`.
+Para chamar o back direto (sem o proxy, por exemplo no build), defina `VITE_API_URL=http://endereco-do-back`. Aí o navegador fala direto com o back, e o endereço do front (como o de produção) precisa ser incluído no CORS (`SecurityConf`) do back.
 
-No **modo local**, o `.env` também guarda `VITE_SENHA_MOCK`, a senha dos colaboradores de exemplo (a senha padrão do seed do back, em `entity/mock/ColaboradorMock.java`). Ela não fica no código. Sem ela, os colaboradores de exemplo ficam sem senha e as telas Descontos e Financeiro avisam. Ela só vale quando os dados de exemplo são criados: se mudar depois, apague as chaves `nexus:*` do localStorage.
+O passo a passo completo para rodar com o back está em **"Rodar junto com o back-end"**, mais abaixo.
 
 > Nunca suba o `.env` para o repositório. Ele já está no `.gitignore`.
 
@@ -227,23 +230,112 @@ Na edição de cliente, o limite de crédito só vai para o back se for alterado
 
 <img src="./.github/readme/secao-06-dados-locais.svg" width="100%" alt="Dados locais" />
 
-Em `src/config/api.ts`, a constante `USAR_DADOS_LOCAIS` está como `true`: tudo é salvo e lido do **localStorage** pela pasta `src/services/dadosLocais/`, que faz o papel do back-end com as mesmas regras e mensagens. A diferença é que ela lista também os cadastros desativados, para poder reativar (o back não lista).
+Com `VITE_FONTE_DADOS=local` no `.env` (ou sem a variável), tudo é salvo e lido do **localStorage** pela pasta `src/services/dadosLocais/`, que faz o papel do back-end com as mesmas regras e mensagens. Não precisa de back nem de banco. A diferença é que ela lista também os cadastros desativados, para poder reativar (o back não lista).
 
 - Os dados ficam nas chaves `nexus:v12:clientes`, `nexus:v12:produtos`, `nexus:v12:pedidos` e `nexus:v12:colaboradores`. Para recomeçar do zero, abra **F12 > Application > Local Storage**, apague as chaves `nexus:*` e recarregue a página.
 - **Dados de exemplo** (`CARREGAR_MOCKS = true`): os **mesmos** 6 clientes, 10 produtos e 4 colaboradores (com usuário, setor e a senha de `VITE_SENHA_MOCK`) dos mocks do back, mais 13 pedidos que cobrem os cenários da tela: VIP com 5% automático, VIP e Normal aguardando o gerente, desconto aprovado e reprovado, aluguel para devolver e já devolvido, pedido pago, a **Papelaria Bom Preco** inadimplente por um pedido a prazo vencido, um pedido da **Silva Consultoria** acima do limite **aguardando o Financeiro** (com desconto também pendente), um crédito **aprovado** (Tubarao) e um **reprovado** (Ze Design, pedido rejeitado). Estoque e limite de crédito já vêm coerentes com esses pedidos.
 - Onde o back tem bug (ver "Ainda falta no back"), os dados locais seguem a **regra pretendida**, não o bug.
 
-Para usar o back-end real, troque para `USAR_DADOS_LOCAIS = false`.
+Para usar o back-end real, ponha `VITE_FONTE_DADOS=back` no `.env` (passo a passo logo abaixo).
 
 <img src="./.github/readme/secao-07-integracao.svg" width="100%" alt="Integração com o back" />
 
-Para rodar com o back real:
+### Rodar junto com o back-end
 
-1. Suba o back (porta 8080) e confira o Swagger em `http://localhost:8080/api/v1/swagger-ui/index.html`.
-2. **`USAR_DADOS_LOCAIS = false`** em `src/config/api.ts`.
-3. `npm run dev`: o proxy do Vite leva `/api/v1` até o back (veja "Configuração").
-4. **Conversão de campos** em `src/services/api/` (um arquivo por entidade, com os tipos `*Back*` iguais aos records Java), se o back mudar algum nome.
-5. **Autenticação:** só as decisões de desconto e crédito exigem login (HTTP Basic). O `put` de `src/services/api/http.ts` recebe a credencial e monta o cabeçalho `Authorization`. Para testar, use os colaboradores de exemplo do back (a senha padrão do seed do back).
+O back é o repositório do Lucas, [LionT750/Nexus](https://github.com/LionT750/Nexus) (Spring Boot, branch `main`). O front está alinhado com o commit `0e59624`.
+
+**Pré-requisitos:** Node.js 18+, **JDK 21** (é a versão do `pom.xml` do back) e um banco: PostgreSQL instalado **ou** nada (opção H2, em memória).
+
+**1. Baixar o back** (numa pasta ao lado do front):
+
+```bash
+git clone https://github.com/LionT750/Nexus.git nexus-backend
+cd nexus-backend
+```
+
+**2. Escolher o banco**
+
+- **Opção A: PostgreSQL** (o padrão do back). Crie um banco chamado `Nexus` no PostgreSQL local (porta 5432, usuário `postgres`). A senha do banco está em `src/main/resources/application.yml` do back: troque pela do seu PostgreSQL, sem commitar. Suba com:
+
+  ```powershell
+  .\mvnw.cmd spring-boot:run      # Windows (PowerShell)
+  ./mvnw spring-boot:run          # Git Bash, Linux ou Mac
+  ```
+
+- **Opção B: H2 em memória** (sem instalar banco). Os mesmos dados, mas tudo some quando o back para:
+
+  ```powershell
+  # Windows (PowerShell): cada -D entre aspas, senão o PowerShell quebra o argumento no ponto
+  .\mvnw.cmd spring-boot:run "-Dspring-boot.run.arguments=--spring.datasource.url=jdbc:h2:mem:nexus --spring.datasource.driver-class-name=org.h2.Driver --spring.datasource.username=sa --spring.datasource.password= --spring.jpa.database-platform=org.hibernate.dialect.H2Dialect"
+  ```
+
+  ```bash
+  # Git Bash, Linux ou Mac
+  ./mvnw spring-boot:run -Dspring-boot.run.arguments="--spring.datasource.url=jdbc:h2:mem:nexus --spring.datasource.driver-class-name=org.h2.Driver --spring.datasource.username=sa --spring.datasource.password= --spring.jpa.database-platform=org.hibernate.dialect.H2Dialect"
+  ```
+
+Nos dois casos o back sobe em **http://localhost:8080/api/v1** e, como o `application.yml` usa `ddl-auto: create`, **recria as tabelas e o seed a cada vez que sobe** (6 clientes, 10 produtos e 4 colaboradores; nenhum pedido). Confira no Swagger: `http://localhost:8080/api/v1/swagger-ui/index.html`.
+
+> **JDK mais novo que o 21** (ex.: 27): o Lombok `1.18.42` do `pom.xml` não compila (erro com `EndPosTable`). Use o JDK 21 ou acrescente `"-Dlombok.version=1.18.48"` ao comando, sem mudar o `pom.xml`.
+>
+> **Porta 8080 ocupada:** suba em outra porta e use `VITE_PROXY_BACK=http://localhost:8099` no `.env` do front. Na opção A: `.\mvnw.cmd spring-boot:run "-Dspring-boot.run.arguments=--server.port=8099"`. Na opção B: acrescente ` --server.port=8099` no fim do texto do `-Dspring-boot.run.arguments`.
+
+**3. Apontar o front para o back** (no `.env` do front):
+
+```env
+VITE_FONTE_DADOS=back
+VITE_PROXY_BACK=http://localhost:8080
+```
+
+**4. Subir o front** (se já estava rodando, pare e suba de novo, por causa do `.env`):
+
+```bash
+npm run dev              # só no PC: http://localhost:5173
+npm run dev -- --host    # também pelo celular, na mesma rede: http://IP-da-máquina:5173
+```
+
+**5. Conferir:** a tela Clientes mostra os 6 clientes do seed do back, e no F12 > Rede aparecem as chamadas `/api/v1/...` com status 200. Para testar Descontos e Financeiro, crie pedidos (o back não traz pedidos de exemplo) e decida com os usuários da tabela abaixo.
+
+#### Onde ficam as senhas
+
+| Senha | Onde é definida | Observação |
+|---|---|---|
+| Colaboradores de exemplo **no back** | `src/main/java/com/nexus/backend/entity/mock/ColaboradorMock.java` (back), a mesma para os 4 | Gravada criptografada (BCrypt) no banco quando o back sobe. Usuários: `marcos.antunes` e `rafael.menezes` (**Gerência**, decidem descontos), `juliana.prado` e `camila.duarte` (**Financeiro**, decidem créditos). |
+| Colaboradores novos | Na tela **Colaboradores** do front (campo Senha) | Vai para o back no cadastro (`password`). Na edição, deixar em branco mantém a atual. |
+| Banco do back | `src/main/resources/application.yml` (back) | Só na opção A (PostgreSQL). |
+| Colaboradores de exemplo **no modo local** | `VITE_SENHA_MOCK` no `.env` do front | Use a mesma senha do `ColaboradorMock.java`, para o login ser igual nos dois modos. Não é usada com o back. |
+
+A senha digitada para aprovar ou reprovar fica **só na memória da tela** (nunca no localStorage) e vai em cada decisão como HTTP Basic (ver "Login nas decisões").
+
+#### De onde vêm os dados (como o front fala com o back)
+
+```
+tela (src/telas)
+  └─ services/api/<entidade>.ts ── VITE_FONTE_DADOS=local ──> services/dadosLocais (localStorage)
+                                └─ VITE_FONTE_DADOS=back ───> services/api/http.ts (fetch)
+                                                                └─ /api/v1/... no próprio Vite
+                                                                   └─ proxy (vite.config.ts) ──> VITE_PROXY_BACK (back)
+```
+
+- **`src/config/api.ts`:** a fonte dos dados (`USAR_DADOS_LOCAIS`, lida do `.env`), o endereço base (`API_BASE_URL`) e os caminhos de todos os endpoints (`ENDPOINTS`, iguais aos do back).
+- **`src/services/api/`:** um arquivo por entidade (`clientes.ts`, `produtos.ts`, `colaboradores.ts`, `pedidos.ts`). Cada função decide entre dados locais e back, e converte os nomes do back (os tipos `*Back*`, iguais aos records Java) para os do front. Se o back mudar um nome de campo, é aqui que se ajusta.
+- **`src/services/api/http.ts`:** o `fetch` em si (GET/POST/PUT/DELETE), a leitura dos erros do back (`ProblemDetail`) e o cabeçalho `Authorization` das decisões.
+- **`vite.config.ts`:** a porta fixa 5173 e o proxy `/api/v1` para o `VITE_PROXY_BACK`.
+
+#### Problemas comuns
+
+| Sintoma | Causa provável |
+|---|---|
+| Tela com erro de conexão ou listas vazias | Back fora do ar ou `VITE_PROXY_BACK` com a porta errada |
+| Continua mostrando os dados de exemplo | `VITE_FONTE_DADOS` não é `back`, ou o `npm run dev` não foi reiniciado depois de mudar o `.env` |
+| 403 ao cadastrar, editar ou excluir | `VITE_API_URL` preenchido com o front aberto pelo IP ou pelo celular: sem o proxy, o CORS do back recusa (deixe `VITE_API_URL` vazio no desenvolvimento) |
+| O celular não abre o front | Celular em outra rede, ou o Firewall do Windows bloqueando o Node.js (libere para redes privadas). Rede de empresa às vezes isola os aparelhos: teste no roteador de casa ou no hotspot do celular |
+| "Usuário ou senha incorretos" / "não é do Financeiro" ao decidir | Senha errada, ou colaborador de outro setor (desconto = Gerência, crédito = Financeiro) |
+| 409 ao criar pedido, 500 ao excluir pedido à vista | Bugs do back (ver "Ainda falta no back") |
+| Back não compila (`EndPosTable`) | JDK mais novo que o 21 (ver o aviso do passo 2) |
+| Dados sumiram | O back recria o banco a cada vez que sobe (`ddl-auto: create`); com H2, também ao parar |
+
+**Conversão de campos e autenticação:** só as decisões de desconto (`PUT /pedidos/{id}/desconto`, Gerência) e crédito (`PUT /pedidos/{id}/credito`, Financeiro) exigem login (HTTP Basic). O resto das rotas é aberto no back.
 
 ### Ainda falta no back
 
@@ -253,7 +345,7 @@ O back devolve tudo o que as telas precisam (ids, CNPJ, status do produto, itens
 - As regras de **editar e excluir pedido** (pedido vencido, vencimento, aluguel já devolvido) e a troca **a prazo → à vista**, que hoje mantém o vencimento antigo: o Lucas confirmou que vai ajustar. Até lá valem as travas do front (seção "Regras de negócio").
 - Status **cancelado** para pedido lançado errado (o Lucas pretende criar; hoje a saída seria excluir).
 
-**Bugs encontrados no back `0e59624`** (testados com o back rodando em 2026-11-30, mensagem enviada ao Lucas):
+**Bugs encontrados no back `0e59624`** (todos reproduzidos com o back rodando em 2026-11-30, menos o 9, que só dá para ver no código porque a API não cria pedido já vencido):
 
 1. **Criar pedido recusa sem motivo** (409 "rejeitado por limite"): o `validarPedidoNumEstadoValido` roda depois de reservar o limite e vale até para à vista. Cliente sem limite não compra nem à vista, e a prazo só passa se o total for até metade do limite.
 2. **Excluir pedido à vista dá 500** (`LocalDate.now().isAfter(null)`).
@@ -266,7 +358,7 @@ O back devolve tudo o que as telas precisam (ids, CNPJ, status do produto, itens
 9. **Pedido a prazo vencido trocado para à vista** perde o vencimento e o cliente sai da inadimplência sem pagar (lido no código; no front a edição de vencido está travada).
 10. O detalhe do pedido não traz as **datas** das decisões (`dataAtualizacaoDesconto`, `dataAtualizacaoCredito`).
 11. **Aprovar desconto pode responder 409 e gravar mesmo assim**: `resolverSolicitacaoDesconto` tem `noRollbackFor` da exceção de limite. Pedido à vista de 11.670 da Silva (limite 8.000) com 5% pendente: o gerente aprova, recebe 409, e o pedido fica **REJEITADO**, o limite vai para 19.086,50 e o estoque **não volta** (testado). A tela recarrega a lista depois de qualquer erro na decisão, para mostrar o estado real.
-12. O **usuário** do colaborador é único no banco também entre os desativados, mas o `existsByUsername` não enxerga desativados: cadastrar com o usuário de um desativado deve estourar no banco em vez de pedir para reativar (lido no código). O front confere isso no modo local.
+12. **Usuário de colaborador desativado dá 500**: o `existsByUsername` não enxerga os desativados (`@SoftDelete`), mas o `username` é único no banco. Cadastrar alguém com nome e e-mail novos e o usuário de um desativado passa pela checagem e estoura na restrição única (500, testado). Com o mesmo nome ou e-mail, o back responde certo (409, "reative o colaborador").
 13. A **senha** não tem tamanho mínimo (aceita 1 caractere). O front não inventou um mínimo: decidir com o Lucas.
 
 **Celular (até 760px):** o menu vira uma barra de vidro embaixo (com uma lente que desliza até a aba ativa; segurando a barra, a lente segue o dedo e, ao soltar, abre a aba embaixo dele), e a logo e o "+ Novo ..." viram círculos de vidro no topo (tocar na logo volta ao topo). **A página não rola, só o `<main>`**: assim as barras do navegador do celular não encolhem nem cobrem esses elementos. É de propósito, não é bug. O `viewport-fit=cover` no `index.html` faz a página respeitar a área segura do iPhone. O vidro segue o estilo do iOS (fundo desfocado e saturado, borda clara com reflexo) e é só CSS. Nos navegadores Chromium (Chrome, Edge, Android) o fundo também entorta nas bordas, com os filtros SVG de `components/comum/FiltrosVidro.tsx`. No Safari isso não existe: ele aceita a sintaxe, mas descarta o efeito inteiro, por isso a refração só liga com a classe `refracao` no `<html>`. Uma biblioteca de vidro em WebGL foi testada e descartada, porque travava o navegador com placa de vídeo Intel Arc.
@@ -285,7 +377,7 @@ src/
 ├── estilos/
 │   └── App.css               # estilos
 ├── config/
-│   └── api.ts                # URL base, caminhos dos endpoints e flags USAR_DADOS_LOCAIS e CARREGAR_MOCKS
+│   └── api.ts                # URL base, endpoints, fonte dos dados (VITE_FONTE_DADOS) e CARREGAR_MOCKS
 ├── types/                    # tipos (DTOs), um arquivo por assunto
 │   ├── cliente.ts
 │   ├── produto.ts
