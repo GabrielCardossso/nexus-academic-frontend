@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 
 interface ConfirmarModalProps {
   aberto: boolean;
@@ -36,7 +37,9 @@ export default function ConfirmarModal({
 
   if (!aberto) return null;
 
-  return (
+  // No <body> (portal): dentro do <main> o popup ficaria preso no empilhamento dele e a logo e a barra
+  // flutuantes do celular (fora do <main>) apareceriam por cima, como acontecia no iPhone.
+  return createPortal(
     <div className="modal-fundo" onMouseDown={(e) => e.target === e.currentTarget && !carregando && onCancelar()}>
       <div className="modal" role="dialog" aria-modal="true" aria-labelledby="modal-titulo">
         <h2 id="modal-titulo">{titulo}</h2>
@@ -50,6 +53,7 @@ export default function ConfirmarModal({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

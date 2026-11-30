@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 
 interface ModalProps {
   aberto: boolean;
@@ -34,7 +35,9 @@ export default function Modal({ aberto, titulo, children, onFechar, bloqueado = 
 
   if (!aberto) return null;
 
-  return (
+  // No <body> (portal): dentro do <main> o popup ficaria preso no empilhamento dele e a logo e a barra
+  // flutuantes do celular (fora do <main>) apareceriam por cima, como acontecia no iPhone.
+  return createPortal(
     <div className="modal-fundo" onMouseDown={(e) => e.target === e.currentTarget && !bloqueado && onFechar()}>
       <div
         ref={caixaRef}
@@ -51,6 +54,7 @@ export default function Modal({ aberto, titulo, children, onFechar, bloqueado = 
         </div>
         {children}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
