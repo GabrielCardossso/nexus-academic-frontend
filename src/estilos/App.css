@@ -407,6 +407,21 @@ button.rejeitar:hover:not(:disabled) {
   background: #6d28d9;
 }
 
+/* Setor do colaborador (tela Colaboradores). */
+.selo.setor.gerente {
+  background: #1d4ed8;
+}
+
+.selo.setor.financeiro {
+  background: #0f766e;
+}
+
+/* "Decidindo como ... · Trocar colaborador" (Descontos e Financeiro): o link fica na mesma linha do texto. */
+.quem-decide button.link {
+  padding: 0;
+  font-size: inherit;
+}
+
 button.confirmar {
   background: #15803d;
 }
@@ -883,7 +898,7 @@ button.adicionar {
   font-size: 1rem;
 }
 
-/* ---------- Contador no menu (descontos pendentes) ---------- */
+/* ---------- Contadores no menu (descontos e créditos pendentes) ---------- */
 .sidebar .contador {
   margin-left: auto;
   min-width: 22px;
@@ -1208,7 +1223,7 @@ button.selecao-limpar:hover {
     inset: 0;
   }
 
-  /* Os grupos (Cadastros, Vendas, Gestão) somem: as 5 abas ficam lado a lado. */
+  /* Os grupos (Cadastros, Vendas, Gestão) somem: as 6 abas ficam lado a lado. */
   .menu-grupo {
     display: contents;
   }
@@ -1261,7 +1276,7 @@ button.selecao-limpar:hover {
     transform: translateY(-1px) scale(1.08);
   }
 
-  /* Contador de descontos: bolinha no canto do ícone. */
+  /* Contadores (descontos e financeiro): bolinha no canto do ícone. */
   .sidebar nav .contador {
     position: absolute;
     top: 4px;

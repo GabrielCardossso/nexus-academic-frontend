@@ -39,7 +39,7 @@ cd nexus-academic-frontend
 # 2. Instalar as dependências
 npm install
 
-# 3. Criar o arquivo de ambiente (veja "Configuração"; opcional no modo local)
+# 3. Criar o arquivo de ambiente (veja "Configuração"; no modo local, preencha VITE_SENHA_MOCK)
 cp .env.example .env
 
 # 4. Rodar em modo de desenvolvimento
@@ -67,11 +67,13 @@ No `npm run dev`, o front usa um **proxy**: chama `/api/v1/...` no próprio ende
 
 Para chamar o back direto (sem o proxy, por exemplo no build), defina `VITE_API_URL=http://endereco-do-back`. O **CORS** do back libera só a origem `http://localhost:5173`; outro endereço do front (como o de produção) precisa ser incluído no `SecurityConf` do back. Essa configuração só vale com `USAR_DADOS_LOCAIS = false`.
 
+No **modo local**, o `.env` também guarda `VITE_SENHA_MOCK`, a senha dos colaboradores de exemplo (a senha padrão do seed do back, em `entity/mock/ColaboradorMock.java`). Ela não fica no código. Sem ela, os colaboradores de exemplo ficam sem senha e as telas Descontos e Financeiro avisam. Ela só vale quando os dados de exemplo são criados: se mudar depois, apague as chaves `nexus:*` do localStorage.
+
 > Nunca suba o `.env` para o repositório. Ele já está no `.gitignore`.
 
 ### Endpoints usados
 
-Todos os endpoints do back (repo `LionT750/Nexus`, branch `main`, commit `e4bd699`) estão ligados. O prefixo é **`/api/v1`** (context-path no `application.yml`), e os caminhos ficam em `src/config/api.ts`. Swagger: `http://localhost:8080/api/v1/swagger-ui/index.html`.
+Todos os endpoints do back (repo `LionT750/Nexus`, branch `main`, commit `0e59624`) estão ligados. O prefixo é **`/api/v1`** (context-path no `application.yml`), e os caminhos ficam em `src/config/api.ts`. Swagger: `http://localhost:8080/api/v1/swagger-ui/index.html`.
 
 | Ação | Método | Caminho |
 |---|---|---|
@@ -88,11 +90,13 @@ Todos os endpoints do back (repo `LionT750/Nexus`, branch `main`, commit `e4bd69
 | Criar / listar pedidos | `POST` / `GET` | `/pedidos` |
 | Detalhe / excluir pedido | `GET` / `DELETE` | `/pedidos/{id}` |
 | Editar pedido | `PUT` | `/pedidos/{id}/editar` |
-| Aprovar / reprovar desconto | `PUT` | `/pedidos/{id}/desconto` |
+| Aprovar / reprovar desconto (login de **gerente**) | `PUT` | `/pedidos/{id}/desconto` |
+| Aprovar / reprovar crédito (login do **financeiro**) | `PUT` | `/pedidos/{id}/credito` |
 | Finalizar (registrar pagamento) | `PUT` | `/pedidos/{id}/finalizar` |
 | Devolver aluguel | `PUT` | `/pedidos/{id}/devolucao` |
 | Pedidos vencidos (inadimplência) | `GET` | `/pedidos/vencidosEmAberto` |
 | Solicitações de desconto pendentes | `GET` | `/pedidos/solicitacoesDescontoEmAberto` |
+| Solicitações de crédito pendentes | `GET` | `/pedidos/solicitacoesCreditoEmAberto` |
 | Pedidos de um cliente | `GET` | `/pedidos/cliente?idCliente=` (ou `cnpjCliente=`, `emailCliente=`) |
 | Itens alugados | `GET` | `/produtos/listarAlugados` |
 
@@ -114,15 +118,21 @@ O front usa alguns nomes próprios por dentro (`categoria`, `limiteCredito`, `no
   ]
 }
 
-// PUT /api/v1/pedidos/{id}/desconto
-{ "idColaborador": 1, "statusAprovacaoDesconto": "APROVADO" }
+// PUT /api/v1/pedidos/{id}/desconto  (cabeçalho Authorization: Basic, usuário e senha de um GERENTE)
+{ "statusAprovacaoDesconto": "APROVADO" }
+
+// PUT /api/v1/pedidos/{id}/credito  (cabeçalho Authorization: Basic, usuário e senha de alguém do FINANCEIRO)
+{ "statusAprovacaoCredito": "REPROVADO" }
+
+// POST /api/v1/colaboradores
+{ "name": "Maria Souza", "cpf": "52998224725", "email": "maria@nexus.com", "username": "maria.souza", "password": "...", "tipoColaborador": "FINANCEIRO" }
 ```
 
 Os erros do back vêm no formato `ProblemDetail` do Spring (`detail`, `errors` e, em enum inválido, `allowedValues`), e o front mostra essas mensagens no aviso.
 
 <img src="./.github/readme/secao-04-telas.svg" width="100%" alt="Telas" />
 
-Aplicação com **menu lateral** (que pode ser recolhido para mostrar só os ícones) e cinco telas.
+Aplicação com **menu lateral** (que pode ser recolhido para mostrar só os ícones) e seis telas.
 
 Em **Clientes**, **Produtos**, **Pedidos** e **Colaboradores**, a lista ocupa a tela e carrega sozinha. Não há busca nem filtro: o back-end ainda não oferece isso. O botão **+ Novo** no topo abre o formulário num **popup**, que fecha com Esc, com o "×" ou clicando fora. Mensagens de sucesso e erro aparecem num aviso no canto da tela. As caixas de seleção são um componente próprio (`Selecao`), que funciona por teclado (setas, Enter, Esc e a letra inicial da opção).
 
@@ -130,9 +140,10 @@ Em **Clientes**, **Produtos**, **Pedidos** e **Colaboradores**, a lista ocupa a 
 |---|---|---|
 | Cadastros | **Clientes** | Cadastra, **edita**, **desativa** e **reativa** cliente (nome ou razão social, CNPJ, telefone, e-mail, categoria **Normal** ou **VIP** e limite de crédito) e mostra a situação (**em dia** ou **inadimplente**). |
 | Cadastros | **Produtos** | Cadastra, **edita** (nome, descrição e preços), **repõe estoque** e **exclui** produto. O status (**Disponível**, **Indisponível**, **Desativado**) só aparece: o back não recebe status, e produto novo entra como **Disponível**. |
-| Vendas | **Pedidos** | Monta o pedido (cliente, produtos, pagamento **à vista** ou **a prazo**, desconto e descrição). **Cada item** pode ser **venda** ou **aluguel**; no aluguel, informa até quando. Mostra a prévia com subtotal, desconto e total calculados com as regras do back. Permite **finalizar** (registrar o pagamento), **editar** e **excluir** pedido pendente e **devolver** aluguel. |
-| Gestão | **Colaboradores** | Cadastra, **edita**, **desativa** e **reativa** colaborador (nome, **CPF** e e-mail), com quantas solicitações de desconto cada um decidiu. |
-| Gestão | **Descontos** | Escolhe quem está aprovando (**Aprovando como**) e mostra as solicitações em duas abas: **Pendentes**, com **Aprovar** e **Reprovar** e o total de cada caso, e **Decididas**. O menu mostra quantas estão pendentes. |
+| Vendas | **Pedidos** | Monta o pedido (cliente, produtos, pagamento **à vista** ou **a prazo**, desconto e descrição). **Cada item** pode ser **venda** ou **aluguel**; no aluguel, informa até quando. Mostra a prévia com subtotal, desconto e total calculados com as regras do back. Permite **finalizar** (registrar o pagamento), **editar** e **excluir** pedido pendente e **devolver** aluguel. A prazo acima do limite vira **solicitação de crédito** para o Financeiro (o formulário avisa antes de enviar). |
+| Gestão | **Colaboradores** | Cadastra, **edita**, **desativa** e **reativa** colaborador (nome, **CPF**, e-mail, **setor**, **usuário** e **senha**), com quantas solicitações cada um decidiu. Na edição, senha em branco mantém a atual. |
+| Gestão | **Descontos** | Solicitações de desconto em duas abas: **Pendentes**, com **Aprovar** e **Reprovar** e o total de cada caso, e **Decididas**. Ao decidir, pede **usuário e senha de um gerente**. O menu mostra quantas estão pendentes. |
+| Gestão | **Financeiro** | Solicitações de **crédito** (pedido a prazo acima do limite do cliente): total, quanto passou do limite, limite disponível hoje e vencimento. **Aprovar** libera o pedido; **Reprovar** rejeita o pedido e devolve os produtos ao estoque. Ao decidir, pede **usuário e senha de alguém do Financeiro**. O menu mostra quantas estão pendentes. |
 
 **Excluir é soft delete**, igual ao back: cliente, colaborador, produto e pedido excluídos **somem das listagens**, mas continuam no banco. O back tem **reativar** para cliente e colaborador, mas **não para produto**.
 
@@ -145,13 +156,15 @@ As regras são **as do back** (`PedidoService`, `ClienteService`, `ProdutoServic
 ### Pedido
 
 - **Itens:** cada item é **venda** (preço de venda × quantidade) ou **aluguel** (preço de aluguel × quantidade). O aluguel exige a **data de devolução** (`dataVencimentoAluguel`, futura), e o valor **não muda com o tempo**. O estoque baixa quando o pedido é criado.
-- **Pagamento:** **à vista** ou **a prazo** (não existe PIX no back). A prazo exige **data de vencimento** futura e reserva o total no **limite de crédito** do cliente; se o total passar do limite, o pedido é recusado. **Exceção (só no front, ver "Travas que só o front tem"):** com desconto aguardando decisão, reserva o valor **com o desconto pedido** (limite 12.750, pedido de 13.750 pedindo 10% → reserva 12.375 e entra).
-- **Um status só:** todo pedido nasce **Pendente** e vira **Pago** em **Finalizar** (vale para à vista e a prazo). Não existe "confirmar" separado do pagamento. O enum do back também tem **Rejeitado**, mas nenhuma regra usa.
-- **Finalizar:** só pedido pendente e sem desconto aguardando decisão. No a prazo, o valor reservado (o total) volta para o limite do cliente.
+- **Pagamento:** **à vista** ou **a prazo** (não existe PIX no back). A prazo exige **data de vencimento** futura e reserva o total no **limite de crédito** do cliente. Se o total passar do limite disponível, o pedido **não é recusado**: vira uma **solicitação de crédito** (ver "Financeiro"). O total conta **sem** o desconto que ainda espera o gerente.
+- **Status:** todo pedido nasce **Pendente** e vira **Pago** em **Finalizar** (vale para à vista e a prazo). Vira **Rejeitado** quando o Financeiro reprova o crédito: os produtos voltam ao estoque e ele não pode mais ser editado, excluído nem devolvido.
+- **Finalizar:** só pedido pendente, sem desconto e sem crédito aguardando decisão. No a prazo, o valor reservado (o total) volta para o limite do cliente.
 - **Total:** o back **grava** o total (soma dos itens × (1 − desconto autorizado), 2 casas). Ele é recalculado quando o pedido é editado ou o desconto é decidido.
 - **Editar:** só pedido **pendente**. O cliente não muda. Dá para mudar descrição, pagamento, desconto e itens. O back muda **só o que vem no corpo**, então o front manda os itens só quando eles mudaram: quando vão, são **recotados pelo preço atual** (o formulário mostra o total antes e depois). O estoque e o limite reservados pelo pedido antigo voltam antes de valer o novo.
-- **A prazo → à vista:** o valor reservado volta para o limite, mas o back **mantém o vencimento** no pedido; se ele não for finalizado até lá, o cliente fica inadimplente. O formulário avisa.
-- **Excluir:** só pedido **pendente**. O estoque volta e, no a prazo, o valor reservado volta ao limite. O pedido some da lista.
+- **A prazo → à vista:** o vencimento **sai** do pedido, a solicitação de crédito (se houver) é cancelada e o valor reservado volta para o limite. O formulário avisa.
+- **À vista → a prazo na edição:** **não dá**. O back não recebe vencimento na edição e o pedido à vista não tem nenhum (bug avisado ao Lucas). A opção fica desabilitada no formulário.
+- **Editar um pedido a prazo** confere o limite de novo com o total novo: pode virar (ou deixar de ser) uma solicitação de crédito, e um crédito já aprovado não vale para um total maior.
+- **Excluir:** só pedido **pendente** e **não vencido**. O estoque volta e, no a prazo, o valor reservado volta ao limite. O pedido some da lista.
 - **Devolver aluguel:** devolve **todos os itens de aluguel ainda não devolvidos**, em qualquer status do pedido. O estoque volta e cada item ganha a data de devolução. O crédito não volta.
 
 ### Descontos
@@ -161,12 +174,29 @@ O desconto é **escolhido numa lista**, sem digitar: **5%, 10% ou 15%** (o clien
 | Cliente | Pedindo | Resultado |
 |---|---|---|
 | **Normal** | 0% | Sem desconto |
-| **Normal** | 5% ou 10% | **Aguarda** um colaborador. |
+| **Normal** | 5% ou 10% | **Aguarda** um gerente. |
 | **VIP** | 0% ou 5% | **5% aprovados na hora** (automático) |
-| **VIP** | 10% ou 15% | **Aguarda** um colaborador, e o pedido fica **sem desconto** até a decisão. Se reprovado, volta a **5%**. |
+| **VIP** | 10% ou 15% | **Aguarda** um gerente, e o pedido fica **sem desconto** até a decisão. Se reprovado, volta a **5%**. |
 | **Inadimplente** | qualquer valor | O pedido é registrado como **reprovado por inadimplência**, sem desconto. |
 
-- Decidido: aprovado vale o percentual solicitado; reprovado volta a 5% no VIP e fica sem desconto no Normal. No a prazo, o limite passa a segurar o total decidido no lugar do que estava reservado. Se o pedido só coube no limite por causa do desconto, **reprovar deixa o limite negativo**: o formulário e a tela de Descontos avisam antes.
+- Decidido: aprovado vale o percentual solicitado; reprovado volta a 5% no VIP e fica sem desconto no Normal. No a prazo, o limite passa a segurar o total decidido no lugar do que estava reservado (o total só cai, então o limite nunca fica negativo).
+- Só **gerente** decide desconto (ver "Login nas decisões").
+
+### Financeiro (solicitação de crédito)
+
+- Chega ao Financeiro todo pedido **a prazo** cujo total passou do **limite disponível** do cliente na hora de criar ou editar. O pedido guarda quanto passou (`valorCreditoSolicitado`) e, enquanto espera, **nada fica reservado** no limite e ele **não pode ser finalizado**.
+- **Aprovar:** o pedido segue pendente e o limite disponível do cliente vai a **R$ 0,00** (o back cobre a diferença e reserva o total). Ao pagar, o total inteiro volta ao limite, então o limite do cliente **termina maior** do que era (ex.: 1.500 → 2.160). Em confirmação com o Lucas e o Rafael se é isso mesmo.
+- **Reprovar:** o pedido vira **Rejeitado** e os produtos voltam ao estoque.
+- Só quem é do **Financeiro** decide crédito.
+
+### Login nas decisões
+
+- O colaborador tem um **setor**: **Gerência** (`GERENTE`, decide descontos) ou **Financeiro** (`FINANCEIRO`, decide créditos). Um setor por pessoa.
+- O back não tem tela de login nem sessão: as rotas de decisão exigem **usuário e senha (HTTP Basic) a cada chamada**. Por isso, ao clicar em **Aprovar** ou **Reprovar**, a tela abre um popup pedindo usuário e senha. Quem decide é o dono do usuário.
+- Usuário ou senha errados (ou colaborador desativado) → "Usuário ou senha incorretos"; setor errado → "Este colaborador não é da Gerência/do Financeiro".
+- Depois da primeira decisão que deu certo, a tela guarda a credencial **só na memória** (nada no localStorage) e mostra "Decidindo como Fulano · **Trocar colaborador**". Sair da tela ou recarregar a página esquece. Se a credencial deixar de valer (senha trocada, colaborador desativado ou mudou de setor), o popup volta com o motivo.
+- Nos dados de exemplo, todos os colaboradores usam a senha de `VITE_SENHA_MOCK` no `.env` (a senha padrão do seed do back, em `entity/mock/ColaboradorMock.java`; veja o `.env.example`). Sem ela, os colaboradores de exemplo ficam sem senha e a tela avisa. Usuários: `marcos.antunes` e `rafael.menezes` (Gerência), `juliana.prado` e `camila.duarte` (Financeiro).
+- As outras rotas (cadastros, pedidos) continuam abertas no back.
 - Na edição, pedir **mais** do que o autorizado volta a **aguardar** decisão. Pedir **igual ou menos** mantém o desconto já decidido (por exemplo, aprovado 15% e agora pedindo 10%: continuam os 15%). É intencional, confirmado pelo Lucas: o cliente não se prejudica pedindo um desconto pior. O formulário avisa quando o desconto pedido é menor que o autorizado e quando um desconto aprovado vai continuar valendo depois de mudar os produtos.
 
 ### Cliente inadimplente
@@ -180,15 +210,18 @@ O desconto é **escolhido numa lista**, sem digitar: **5%, 10% ou 15%** (o clien
 
 Estas regras **não existem no back** hoje. O front mantém porque, sem elas, o cliente sai da inadimplência sem pagar ou recebe desconto indevido. Elas estão com o Lucas para decidir se viram regra no back ou se saem do front:
 
-- Pedido **vencido** não pode ser **editado** nem **excluído** (no back, mudar o vencimento ou apagar o pedido tira o cliente da inadimplência).
-- O **vencimento** não muda na edição quando o pedido já tem um (inclusive depois de ir para à vista e voltar para a prazo).
+- Pedido **vencido** não pode ser **editado** (no back, trocar para à vista apaga o vencimento e tira o cliente da inadimplência sem pagar). Excluir vencido o back já recusa.
+- Pedido **à vista** não vira a prazo na edição (o back não recebe o vencimento e responderia com erro).
 - Pedido com **aluguel já devolvido** não muda os produtos (o back recriaria o item como não devolvido e baixaria o estoque de novo).
 - Inadimplente editando um pedido a prazo **não pode aumentar o total**.
 - Solicitação de desconto de cliente que **ficou inadimplente** depois de pedir só pode ser **reprovada**.
 - Produto **Indisponível** ou **Desativado** não entra em pedido (o back só confere se existe e se tem estoque).
-- No cadastro de colaborador, o **CPF** não pode repetir (o back só confere na edição).
-- Pedido a prazo com desconto **aguardando decisão** reserva no limite o valor **com o desconto pedido** (pedido do Rafael, 2026-11-25). Liga e desliga em `RESERVA_COM_DESCONTO_PENDENTE` (`src/config/api.ts`): hoje só vale nos dados locais; com o back real, o front volta a reservar o total, como o back.
-- Desconto só **0, 5, 10 ou 15%**, e o cliente **Normal** não pode pedir 15% (2026-11-25; o Lucas vai levar ao back).
+- No cadastro de colaborador, o **CPF** não pode repetir (o back só confere na edição). A tela confere com o CPF digitado com ou sem máscara.
+- O **usuário** do colaborador não pode ter `:` (o login HTTP Basic separa usuário e senha pelo primeiro `:`, e ele nunca entraria).
+- Pedido **Rejeitado** não mostra **Devolver aluguel** (o back já devolveu o estoque ao reprovar o crédito, mas não marca os itens como devolvidos; devolver de novo somaria o estoque duas vezes).
+- Desconto só **0, 5, 10 ou 15%**, e o cliente **Normal** não pode pedir 15% (o back já recusa outros valores; o Normal pedindo 15% o back corta para 10%).
+
+A regra antiga "reservar o limite com o desconto pendente" (pedido do Rafael, 2026-11-25) **saiu**: o back resolveu o pedido acima do limite com a solicitação de crédito.
 
 Na edição de cliente, o limite de crédito só vai para o back se for alterado (o back mantém o que não vem no corpo).
 
@@ -196,8 +229,9 @@ Na edição de cliente, o limite de crédito só vai para o back se for alterado
 
 Em `src/config/api.ts`, a constante `USAR_DADOS_LOCAIS` está como `true`: tudo é salvo e lido do **localStorage** pela pasta `src/services/dadosLocais/`, que faz o papel do back-end com as mesmas regras e mensagens. A diferença é que ela lista também os cadastros desativados, para poder reativar (o back não lista).
 
-- Os dados ficam nas chaves `nexus:v11:clientes`, `nexus:v11:produtos`, `nexus:v11:pedidos` e `nexus:v11:colaboradores`. Para recomeçar do zero, abra **F12 > Application > Local Storage**, apague as chaves `nexus:*` e recarregue a página.
-- **Dados de exemplo** (`CARREGAR_MOCKS = true`): os **mesmos** 6 clientes, 10 produtos e 4 colaboradores dos mocks do back, mais 11 pedidos que cobrem os cenários da tela: VIP com 5% automático, um pedido a prazo da **Reformas Silva** que só cabe no limite com o desconto pedido (caso do Rafael), VIP e Normal aguardando decisão, desconto aprovado e reprovado, aluguel para devolver e já devolvido, pedido pago e o **Mercado Bom Preco** inadimplente por um pedido a prazo vencido. Estoque e limite de crédito já vêm coerentes com esses pedidos.
+- Os dados ficam nas chaves `nexus:v12:clientes`, `nexus:v12:produtos`, `nexus:v12:pedidos` e `nexus:v12:colaboradores`. Para recomeçar do zero, abra **F12 > Application > Local Storage**, apague as chaves `nexus:*` e recarregue a página.
+- **Dados de exemplo** (`CARREGAR_MOCKS = true`): os **mesmos** 6 clientes, 10 produtos e 4 colaboradores (com usuário, setor e a senha de `VITE_SENHA_MOCK`) dos mocks do back, mais 13 pedidos que cobrem os cenários da tela: VIP com 5% automático, VIP e Normal aguardando o gerente, desconto aprovado e reprovado, aluguel para devolver e já devolvido, pedido pago, a **Papelaria Bom Preco** inadimplente por um pedido a prazo vencido, um pedido da **Silva Consultoria** acima do limite **aguardando o Financeiro** (com desconto também pendente), um crédito **aprovado** (Tubarao) e um **reprovado** (Ze Design, pedido rejeitado). Estoque e limite de crédito já vêm coerentes com esses pedidos.
+- Onde o back tem bug (ver "Ainda falta no back"), os dados locais seguem a **regra pretendida**, não o bug.
 
 Para usar o back-end real, troque para `USAR_DADOS_LOCAIS = false`.
 
@@ -209,7 +243,7 @@ Para rodar com o back real:
 2. **`USAR_DADOS_LOCAIS = false`** em `src/config/api.ts`.
 3. `npm run dev`: o proxy do Vite leva `/api/v1` até o back (veja "Configuração").
 4. **Conversão de campos** em `src/services/api/` (um arquivo por entidade, com os tipos `*Back*` iguais aos records Java), se o back mudar algum nome.
-5. **Autenticação:** hoje o back libera tudo (`permitAll`). Se passar a exigir token, ajuste `getAuthHeaders()` em `src/services/api/http.ts`.
+5. **Autenticação:** só as decisões de desconto e crédito exigem login (HTTP Basic). O `put` de `src/services/api/http.ts` recebe a credencial e monta o cabeçalho `Authorization`. Para testar, use os colaboradores de exemplo do back (a senha padrão do seed do back).
 
 ### Ainda falta no back
 
@@ -218,7 +252,22 @@ O back devolve tudo o que as telas precisam (ids, CNPJ, status do produto, itens
 - Listagem dos **desativados** (para reativar pela tela com o back real) e rota de **reativar produto**.
 - As regras de **editar e excluir pedido** (pedido vencido, vencimento, aluguel já devolvido) e a troca **a prazo → à vista**, que hoje mantém o vencimento antigo: o Lucas confirmou que vai ajustar. Até lá valem as travas do front (seção "Regras de negócio").
 - Status **cancelado** para pedido lançado errado (o Lucas pretende criar; hoje a saída seria excluir).
-- A reserva do limite com o **desconto pendente** e os descontos só de **0, 5, 10 ou 15%** (Normal até 10%). Em aberto com o Rafael: o que fazer quando o desconto que fez o pedido caber no limite é **reprovado** (hoje o limite fica negativo).
+
+**Bugs encontrados no back `0e59624`** (testados com o back rodando em 2026-11-30, mensagem enviada ao Lucas):
+
+1. **Criar pedido recusa sem motivo** (409 "rejeitado por limite"): o `validarPedidoNumEstadoValido` roda depois de reservar o limite e vale até para à vista. Cliente sem limite não compra nem à vista, e a prazo só passa se o total for até metade do limite.
+2. **Excluir pedido à vista dá 500** (`LocalDate.now().isAfter(null)`).
+3. **À vista → a prazo na edição é impossível**: o `PedidoEditarRequest` perdeu o `dataVencimento`.
+4. **CPF repetido** é aceito no cadastro de colaborador (só a edição confere) e a senha aceita 1 caractere.
+5. **Crédito aprovado aumenta o limite** do cliente de vez quando o pedido sai do limite: ao pagar (1.500 → 2.160), mas também ao **excluir**, **editar para à vista** ou **reduzir** o pedido, sem pagamento nenhum. Na aprovação o back só tira do limite o que havia; na saída devolve o total. Pode ser de propósito ("aprovar = aumentar o limite"): em confirmação com o Rafael. Os dados locais fazem igual ao back até a resposta, e a tela avisa ao finalizar e ao excluir.
+6. **Cadastro e edição de colaborador sem login**: qualquer um cria um gerente e aprova desconto com ele.
+7. **Aprovar desconto com crédito pendente** sobe o limite do cliente sem nada reservado (0 → 64), e o `valorCreditoSolicitado` não acompanha o total novo.
+8. **Devolver aluguel de pedido rejeitado** devolve o estoque de novo (projetor: 4 → 6).
+9. **Pedido a prazo vencido trocado para à vista** perde o vencimento e o cliente sai da inadimplência sem pagar (lido no código; no front a edição de vencido está travada).
+10. O detalhe do pedido não traz as **datas** das decisões (`dataAtualizacaoDesconto`, `dataAtualizacaoCredito`).
+11. **Aprovar desconto pode responder 409 e gravar mesmo assim**: `resolverSolicitacaoDesconto` tem `noRollbackFor` da exceção de limite. Pedido à vista de 11.670 da Silva (limite 8.000) com 5% pendente: o gerente aprova, recebe 409, e o pedido fica **REJEITADO**, o limite vai para 19.086,50 e o estoque **não volta** (testado). A tela recarrega a lista depois de qualquer erro na decisão, para mostrar o estado real.
+12. O **usuário** do colaborador é único no banco também entre os desativados, mas o `existsByUsername` não enxerga desativados: cadastrar com o usuário de um desativado deve estourar no banco em vez de pedir para reativar (lido no código). O front confere isso no modo local.
+13. A **senha** não tem tamanho mínimo (aceita 1 caractere). O front não inventou um mínimo: decidir com o Lucas.
 
 **Celular (até 760px):** o menu vira uma barra de vidro embaixo (com uma lente que desliza até a aba ativa), e a logo e o "+ Novo ..." viram círculos de vidro no topo (tocar na logo volta ao topo). **A página não rola, só o `<main>`**: assim as barras do navegador do celular não encolhem nem cobrem esses elementos. É de propósito, não é bug. O `viewport-fit=cover` no `index.html` faz a página respeitar a área segura do iPhone.
 
@@ -245,6 +294,7 @@ src/
 ├── regras/                   # regras de negócio (funções puras), usadas pela tela e pelos dados locais
 │   ├── pedido.ts             # valor dos itens, total e o que o pedido pode fazer (finalizar, editar, excluir, devolver)
 │   ├── descontos.ts          # desconto na criação, na edição e na decisão (iguais ao back)
+│   ├── credito.ts            # solicitação de crédito (a prazo acima do limite) e o que o pedido segura no limite
 │   ├── inadimplencia.ts      # pedido vencido e cliente inadimplente
 │   ├── datas.ts              # datas AAAA-MM-DD e o @Future
 │   ├── mensagens.ts          # mensagens de regra, inclusive as travas que só o front tem
@@ -260,19 +310,21 @@ src/
 │   │   ├── colaboradores.ts
 │   │   └── pedidos.ts        # pedidos, descontos, finalizar, devolver e excluir
 │   └── dadosLocais/          # back-end "de mentira" no localStorage, com as regras do back
-│       ├── armazenamento.ts  # chaves nexus:v11:*, formato das tabelas e ajudantes comuns
+│       ├── armazenamento.ts  # chaves nexus:v12:*, formato das tabelas e ajudantes comuns
 │       ├── validacao.ts      # CNPJ e CPF
 │       ├── clientes.ts
 │       ├── produtos.ts
 │       ├── colaboradores.ts
 │       ├── pedidos.ts        # criar, editar, excluir, finalizar e devolver (PedidoService)
-│       ├── descontos.ts      # aprovar ou reprovar desconto
+│       ├── descontos.ts      # aprovar ou reprovar desconto (login de gerente)
+│       ├── creditos.ts       # aprovar ou reprovar crédito (login do financeiro)
 │       └── mocks.ts          # dados de exemplo (cadastros iguais aos mocks do back)
 ├── components/
 │   ├── comum/                # peças reaproveitadas em várias telas
 │   │   ├── Modal.tsx         # popup genérico (formulários)
 │   │   ├── ConfirmarModal.tsx # popup de confirmação (desativar, excluir, finalizar, devolver)
 │   │   ├── Aviso.tsx         # aviso flutuante de sucesso/erro
+│   │   ├── LoginDecisao.tsx  # popup de usuário e senha nas decisões e a credencial guardada na memória da tela
 │   │   └── Selecao.tsx       # caixa de seleção própria (substitui o <select> nativo)
 │   └── pedidos/
 │       ├── PedidoForm.tsx    # formulário de pedido (novo e edição) com o seletor de produtos
@@ -282,7 +334,8 @@ src/
     ├── ProdutosTela.tsx
     ├── PedidosTela.tsx
     ├── ColaboradoresTela.tsx
-    └── DescontosTela.tsx
+    ├── DescontosTela.tsx
+    └── FinanceiroTela.tsx
 ```
 
 <img src="./.github/readme/secao-09-proximos-passos.svg" width="100%" alt="Próximos passos" />
@@ -294,8 +347,9 @@ src/
 - [ ] Back: listar desativados e reativar produto
 - [ ] Back: regras de editar e excluir pedido (o Lucas vai ajustar; depois, rever as travas do front)
 - [ ] Decidir com o Lucas as travas que só o front tem (ver "Regras de negócio")
-- [ ] Back: reserva com desconto pendente e descontos só de 0, 5, 10 ou 15% (depois, `RESERVA_COM_DESCONTO_PENDENTE = true`)
+- [x] Back 0e59624: setor, usuário e senha do colaborador, login nas decisões e tela do Financeiro (solicitação de crédito)
+- [ ] Back: corrigir os bugs da lista "Ainda falta no back" (depois, rever as travas do front)
+- [ ] Confirmar com o Rafael se o crédito aprovado deve aumentar o limite de vez
 - [ ] Validação de formulário campo a campo
-- [ ] Autenticação (se exigida pelo back)
 
 <a href="https://github.com/GabrielCardossso"><img src="./.github/readme/rodape.svg" width="100%" alt="Obrigado! Feito por Gabriel Cardoso" /></a>

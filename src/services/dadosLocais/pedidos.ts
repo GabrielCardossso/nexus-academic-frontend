@@ -1,14 +1,21 @@
 /**
- * Pedidos nos dados locais, iguais ao PedidoService do back (mesmas validações, mesma ordem e as
+ * Pedidos nos dados locais, iguais ao PedidoService do back 0e59624 (mesmas validações, mesma ordem e as
  * mesmas mensagens): criar, editar, listar, finalizar, devolver e excluir.
  * As travas que só o front tem ficam na tela (regras/pedido.ts e mensagens.ts), não aqui.
+ *
+ * DIFERENÇAS DE PROPÓSITO (bugs do back, avisados ao Lucas; aqui fica a regra pretendida):
+ *  - o back recusa (409 "rejeitado por limite") pedido à vista de cliente sem limite e pedido a prazo que
+ *    ocupe mais da metade do limite (validarPedidoNumEstadoValido roda depois de reservar). Aqui não.
+ *  - o back dá 500 ao excluir pedido à vista (vencimento nulo). Aqui exclui.
  */
 import {
+  creditoParaPrazo,
   descontoNaCriacao,
   descontoNaEdicao,
   descontoPermitido,
   hojeAAAAMMDD,
   MSG_INADIMPLENTE_SEM_PRAZO,
+  MSG_PRAZO_SEM_VENCIMENTO,
   subtotalDe,
   totalComDesconto,
   valorItem,
@@ -42,10 +49,11 @@ import { cnpjValido } from './validacao';
 
 // ---------------- Leitura ----------------
 
-/** Junta o pedido com os dados atuais do cliente, do colaborador e dos produtos (como o JPA faz). */
+/** Junta o pedido com os dados atuais do cliente, dos colaboradores e dos produtos (como o JPA faz). */
 function montar(p: PedidoSalvo, clientes: ClienteSalvo[], colaboradores: ColaboradorSalvo[], produtos: ProdutoSalvo[]): Pedido {
   const cliente = clientes.find((c) => c.id === p.clienteId);
-  const colaborador = colaboradores.find((c) => c.id === p.colaboradorDescontoId);
+  const colaboradorDesconto = colaboradores.find((c) => c.id === p.colaboradorDescontoId);
+  const colaboradorCredito = colaboradores.find((c) => c.id === p.colaboradorCreditoId);
   return {
     id: p.id,
     descricao: p.descricao,
@@ -62,8 +70,13 @@ function montar(p: PedidoSalvo, clientes: ClienteSalvo[], colaboradores: Colabor
     clienteNome: cliente?.name ?? '(cliente removido)',
     clienteEmail: cliente?.email,
     clienteClassificacao: cliente?.categoria,
-    colaboradorDescontoId: colaborador?.id,
-    colaboradorDescontoNome: colaborador?.nome ?? null,
+    colaboradorDescontoId: colaboradorDesconto?.id,
+    colaboradorDescontoNome: colaboradorDesconto?.nome ?? null,
+    statusAprovacaoCredito: p.statusAprovacaoCredito,
+    valorCreditoSolicitado: p.valorCreditoSolicitado,
+    dataAtualizacaoCredito: p.dataAtualizacaoCredito,
+    colaboradorCreditoId: colaboradorCredito?.id,
+    colaboradorCreditoNome: colaboradorCredito?.nome ?? null,
     itens: p.itens.map((i) => ({ ...i, nomeProduto: produtos.find((x) => x.id === i.produtoId)?.nome ?? '(produto)' })),
   };
 }
@@ -89,13 +102,13 @@ export async function listarPedidosDoClienteLocal(
   let cliente: ClienteSalvo | undefined;
   if ('idCliente' in filtro) {
     cliente = clientes.find((c) => c.id === filtro.idCliente);
-    if (!cliente) falha(`A operação não foi executada pois o cliente informado id: ${filtro.idCliente} não existe`);
+    if (!cliente) falha(`A operação não foi executada pois o cliente informado id: ${filtro.idCliente} não existe`, 404);
   } else if ('cnpjCliente' in filtro) {
     cliente = clientes.find((c) => c.cnpj === filtro.cnpjCliente);
-    if (!cliente) falha(`A operação não foi executada pois o cliente informado CNPJ: ${filtro.cnpjCliente} não existe`);
+    if (!cliente) falha(`A operação não foi executada pois o cliente informado CNPJ: ${filtro.cnpjCliente} não existe`, 404);
   } else {
     cliente = clientes.find((c) => c.email === filtro.emailCliente);
-    if (!cliente) falha(`A operação não foi executada pois o cliente informado email: ${filtro.emailCliente} não existe`);
+    if (!cliente) falha(`A operação não foi executada pois o cliente informado email: ${filtro.emailCliente} não existe`, 404);
   }
   return (await listarPedidosLocal()).filter((p) => p.clienteId === cliente!.id);
 }
@@ -118,7 +131,7 @@ export async function listarAlugadosLocal(): Promise<ItemAlugado[]> {
 // ---------------- Ajudantes (iguais aos métodos privados do PedidoService) ----------------
 
 export const pedidoNaoExiste = (id: number): never =>
-  falha(`A operação não foi executada pois o pedido de id: ${id} não existe`);
+  falha(`A operação não foi executada pois o pedido de id: ${id} não existe`, 404);
 
 /** validarSeClienteEhInadiplente: pedido PENDENTE do cliente com vencimento antes de hoje. */
 export function clienteEhInadimplente(clienteId: number, pedidos: PedidoSalvo[]): boolean {
@@ -130,39 +143,42 @@ export function clienteEhInadimplente(clienteId: number, pedidos: PedidoSalvo[])
 
 /** @Future do back: a data, se vier, precisa ser depois de hoje. */
 function validarFutura(data: string | undefined | null, campo: string) {
-  if (data && data <= hojeAAAAMMDD()) falha(`${campo}: deve ser uma data futura`);
+  if (data && data <= hojeAAAAMMDD()) falha(`${campo}: deve ser uma data futura`, 400);
 }
 
 /** Validações do ItemPedidoCriarRequest (@NotNull, @Min(1), @Future). */
 function validarItensRequest(itens: ItemPedidoCriarRequest[]) {
   for (const i of itens) {
-    if (i.codigoIdProduto == null) falha('codigoIdProduto: não deve ser nulo');
-    if (!Number.isInteger(i.quantidade) || i.quantidade < 1) falha('quantidade: deve ser maior que ou igual à 1');
+    if (i.codigoIdProduto == null) falha('codigoIdProduto: não deve ser nulo', 400);
+    if (!Number.isInteger(i.quantidade) || i.quantidade < 1) falha('quantidade: deve ser maior que ou igual à 1', 400);
     validarFutura(i.dataVencimentoAluguel, 'dataVencimentoAluguel');
   }
 }
 
+/** @DecimalMin/@DecimalMax do record e a DescontoSolicitadoNaoSuportadoException (só 0, 5, 10 ou 15%). */
 function validarDesconto(d: number | undefined) {
   if (d === undefined) return;
-  if (!Number.isFinite(d) || d < 0 || d > 0.15) falha('descontoSolicitado: deve ser de 0 a 0.15');
-  // REGRA NOVA (o Lucas vai levar ao back; a mensagem do back pode mudar): só 0, 5, 10 ou 15%.
-  if (!descontoPermitido(d)) falha('descontoSolicitado: deve ser 0, 0.05, 0.10 ou 0.15');
+  if (!Number.isFinite(d) || d < 0 || d > 0.15) falha('descontoSolicitado: deve ser de 0 a 0.15', 400);
+  if (!descontoPermitido(d)) {
+    falha(`O valor requisitado para desconto foi inválido. Solicitado : ${d} \nValores válidos: 0.0, 0.05, 0.10, 0.15`, 400);
+  }
 }
 
 /** criarItemPedidos: confere os produtos, baixa o estoque e calcula o valor de cada item. */
 function criarItens(req: ItemPedidoCriarRequest[], produtos: ProdutoSalvo[]): ItemSalvo[] {
   const ids = new Set(req.map((i) => i.codigoIdProduto));
   const encontrados = ativos(produtos).filter((p) => ids.has(p.id));
-  if (encontrados.length !== ids.size) falha('Nao foram encontrados produtos para os codigos informados no pedido');
+  if (encontrados.length !== ids.size) falha('Nao foram encontrados produtos para os codigos informados no pedido', 400);
   return req.map((i) => {
     const produto = encontrados.find((p) => p.id === i.codigoIdProduto)!;
     if (produto.estoque - i.quantidade < 0) {
       falha(
         `A operação não foi executada pois o estoque disponível: ${produto.estoque} não é suficiente. Quantidade requisitada para baixa: ${i.quantidade}`,
+        400,
       );
     }
     produto.estoque -= i.quantidade;
-    if (i.isAluguel && !i.dataVencimentoAluguel) falha('Para alugueis, e necessario informar a data de vencimento do aluguel');
+    if (i.isAluguel && !i.dataVencimentoAluguel) falha('Para alugueis, e necessario informar a data de vencimento do aluguel', 400);
     return {
       produtoId: produto.id,
       quantidade: i.quantidade,
@@ -175,7 +191,7 @@ function criarItens(req: ItemPedidoCriarRequest[], produtos: ProdutoSalvo[]): It
 }
 
 /** devolverEstoqueItens: tudo volta ao estoque, menos aluguel já devolvido (já voltou antes). */
-function devolverEstoque(itens: ItemSalvo[], produtos: ProdutoSalvo[]) {
+export function devolverEstoque(itens: ItemSalvo[], produtos: ProdutoSalvo[]) {
   for (const i of itens) {
     if (i.isAluguel && i.dataDevolucao) continue;
     const produto = produtos.find((p) => p.id === i.produtoId);
@@ -183,17 +199,34 @@ function devolverEstoque(itens: ItemSalvo[], produtos: ProdutoSalvo[]) {
   }
 }
 
-/** validarPedidoNumEstadoValido. */
+/** validarPedidoNumEstadoValido, sem a recusa por limite (ver o topo do arquivo). */
 function validarEstado(p: PedidoSalvo) {
   if (p.statusPedido !== 'PENDENTE' && p.statusAprovacaoDesconto === 'PENDENTE') {
-    falha('O pedido nao pode ser concluido pois contem uma solicitacao de desconto pendente de autorizacao');
+    falha('O pedido nao pode ser concluido pois contem uma solicitacao de desconto pendente de autorizacao', 409);
+  }
+  if (p.statusPedido !== 'PENDENTE' && p.statusAprovacaoCredito === 'PENDENTE') {
+    falha('O pedido nao pode ser concluido pois contem uma solicitacao de credito pendente de autorizacao', 409);
   }
   if ((p.statusAprovacaoDesconto === 'APROVADO' || p.statusAprovacaoDesconto === 'REPROVADO') && p.colaboradorDescontoId == null) {
-    falha('O pedido nao pode ser concluido pois o desconto aprovado/reprovado nao possui um colaborador especificado');
+    falha('O pedido nao pode ser concluido pois o desconto aprovado/reprovado nao possui um colaborador especificado', 409);
+  }
+  if ((p.statusAprovacaoCredito === 'APROVADO' || p.statusAprovacaoCredito === 'REPROVADO') && p.colaboradorCreditoId == null) {
+    falha(
+      'O pedido nao pode ser concluido pois a solicitacao de credito aprovada/reprovada nao possui um colaborador especificado',
+      409,
+    );
   }
 }
 
-const semLimite = (limite: number) => falha(`O limite de crédito de : ${limite.toFixed(2)} não cobre o valor total do pedido`);
+/** Pedido a prazo: cabe no limite (reserva o total) ou vira solicitação de crédito para o Financeiro. */
+function conferirLimite(pedido: PedidoSalvo, cliente: ClienteSalvo) {
+  const credito = creditoParaPrazo(pedido.valorTotal, cliente.limiteCredito);
+  pedido.statusAprovacaoCredito = credito.statusAprovacaoCredito;
+  pedido.valorCreditoSolicitado = credito.valorCreditoSolicitado;
+  pedido.colaboradorCreditoId = null;
+  pedido.dataAtualizacaoCredito = null;
+  cliente.limiteCredito = arredondar(cliente.limiteCredito - credito.reserva);
+}
 
 /** Grava tudo de uma vez (o @Transactional do back: se algo falhar antes, nada muda). */
 function gravar(pedidos: PedidoSalvo[], clientes: ClienteSalvo[], produtos: ProdutoSalvo[]) {
@@ -216,17 +249,18 @@ function carregarTudo() {
 /** POST /pedidos (PedidoService.criar). */
 export async function criarPedidoLocal(req: PedidoCriarRequest): Promise<{ id: number; valorTotal: number }> {
   const cnpj = (req.CNPJcliente ?? '').replace(/[^0-9a-z]/gi, '').toUpperCase();
-  if (!cnpjValido(cnpj)) falha('CNPJcliente: CNPJ inválido');
+  if (!cnpjValido(cnpj)) falha('CNPJcliente: CNPJ inválido', 400);
+  if (req.descontoSolicitado == null) falha('descontoSolicitado: não deve ser nulo', 400);
   validarDesconto(req.descontoSolicitado);
-  if (!req.itensPedido?.length) falha('itensPedido: não deve estar vazio');
-  if (!req.modalidadePagamento) falha('modalidadePagamento: não deve ser nulo');
+  if (!req.itensPedido?.length) falha('itensPedido: não deve estar vazio', 400);
+  if (!req.modalidadePagamento) falha('modalidadePagamento: não deve ser nulo', 400);
   validarItensRequest(req.itensPedido);
   validarFutura(req.dataVencimento, 'dataVencimento');
 
   const { pedidos, clientes, produtos } = carregarTudo();
   const cliente =
     ativos(clientes).find((c) => c.cnpj === cnpj) ??
-    falha(`A operação não foi executada pois o cliente informado CNPJ: ${cnpj} não existe`);
+    falha(`A operação não foi executada pois o cliente informado CNPJ: ${cnpj} não existe`, 404);
   const inadimplente = clienteEhInadimplente(cliente.id, pedidos);
 
   const itens = criarItens(req.itensPedido, produtos);
@@ -246,16 +280,17 @@ export async function criarPedidoLocal(req: PedidoCriarRequest): Promise<{ id: n
     modalidadePagamento: req.modalidadePagamento,
     clienteId: cliente.id,
     colaboradorDescontoId: null,
+    statusAprovacaoCredito: 'NAO_SOLICITADO',
+    valorCreditoSolicitado: null,
+    dataAtualizacaoCredito: null,
+    colaboradorCreditoId: null,
     itens,
   };
 
   if (pedido.modalidadePagamento === 'A_PRAZO') {
-    if (inadimplente) falha(MSG_INADIMPLENTE_SEM_PRAZO);
-    if (!pedido.dataVencimento) falha('A operação não foi executada pois pedidos A_PRAZO precisam de uma data de vencimento');
-    // Com desconto aguardando decisão, reserva o valor com o desconto pedido (valorReservado).
-    const reserva = valorReservado(pedido);
-    if (reserva > cliente.limiteCredito) semLimite(cliente.limiteCredito);
-    cliente.limiteCredito = arredondar(cliente.limiteCredito - reserva);
+    if (inadimplente) falha(MSG_INADIMPLENTE_SEM_PRAZO, 403);
+    if (!pedido.dataVencimento) falha(MSG_PRAZO_SEM_VENCIMENTO, 400);
+    conferirLimite(pedido, cliente);
   }
   validarEstado(pedido);
 
@@ -266,29 +301,33 @@ export async function criarPedidoLocal(req: PedidoCriarRequest): Promise<{ id: n
 /**
  * PUT /pedidos/{id}/editar (PedidoService.editarPedido). Só pedido PENDENTE. O que não vier no corpo
  * continua igual. Os itens, se vierem, substituem todos e são recotados pelo preço atual.
+ * Não recebe vencimento: à vista → a prazo só passa se o pedido já tiver um (o back apaga o vencimento
+ * quando o pedido vai para à vista).
  */
 export async function editarPedidoLocal(id: number, req: PedidoEditarRequest): Promise<Pedido> {
   validarDesconto(req.descontoSolicitado);
   if (req.itensPedido) validarItensRequest(req.itensPedido);
-  validarFutura(req.dataVencimento, 'dataVencimento');
 
   const { pedidos, clientes, produtos } = carregarTudo();
   const pedido = ativos(pedidos).find((p) => p.id === id) ?? pedidoNaoExiste(id);
-  if (pedido.statusPedido !== 'PENDENTE') falha('Esse pedido já foi pago e não pode mais ser editado');
+  if (pedido.statusPedido !== 'PENDENTE') falha('Esse pedido já foi pago e não pode mais ser editado', 403);
 
   const cliente = clientes.find((c) => c.id === pedido.clienteId)!;
   const eraAPrazo = pedido.modalidadePagamento === 'A_PRAZO';
-  const reservaAnterior = valorReservado(pedido); // o que o pedido segura no limite antes da edição
+  const reservaAnterior = valorReservado(pedido); // 0 com crédito pendente (nada estava reservado)
   const modalidade = req.modalidadePagamento ?? pedido.modalidadePagamento;
 
-  if (req.dataVencimento) pedido.dataVencimento = req.dataVencimento;
-  if (modalidade === 'A_PRAZO' && !pedido.dataVencimento) {
-    falha('A operação não foi executada pois pedidos A_PRAZO precisam de uma data de vencimento');
+  if (modalidade === 'A_PRAZO' && !pedido.dataVencimento) falha(MSG_PRAZO_SEM_VENCIMENTO, 400);
+  if (modalidade === 'A_PRAZO' && !eraAPrazo && clienteEhInadimplente(cliente.id, pedidos)) falha(MSG_INADIMPLENTE_SEM_PRAZO, 403);
+  if (modalidade === 'A_VISTA' && eraAPrazo) {
+    pedido.dataVencimento = null;
+    pedido.statusAprovacaoCredito = 'NAO_SOLICITADO';
+    pedido.valorCreditoSolicitado = null;
+    pedido.colaboradorCreditoId = null;
   }
-  if (modalidade === 'A_PRAZO' && !eraAPrazo && clienteEhInadimplente(cliente.id, pedidos)) falha(MSG_INADIMPLENTE_SEM_PRAZO);
   if (req.descricao != null) pedido.descricao = req.descricao;
   if (req.itensPedido) {
-    if (req.itensPedido.length === 0) falha('Nao foram encontrados produtos para os codigos informados no pedido');
+    if (req.itensPedido.length === 0) falha('Nao foram encontrados produtos para os codigos informados no pedido', 400);
     devolverEstoque(pedido.itens, produtos);
     pedido.itens = criarItens(req.itensPedido, produtos);
   }
@@ -302,31 +341,31 @@ export async function editarPedidoLocal(id: number, req: PedidoEditarRequest): P
   if (desconto.atualizarData) pedido.dataAtualizacaoDesconto = hojeAAAAMMDD();
 
   pedido.valorTotal = totalComDesconto(subtotalDe(pedido.itens), pedido.descontoAutorizado);
+  // O que o pedido segurava volta para o limite, e o limite é conferido de novo com o total novo: pode
+  // virar (ou deixar de ser) uma solicitação de crédito. Crédito já aprovado não passa para o total novo.
   if (eraAPrazo) cliente.limiteCredito = arredondar(cliente.limiteCredito + reservaAnterior);
-  if (modalidade === 'A_PRAZO') {
-    const reserva = valorReservado(pedido);
-    if (reserva > cliente.limiteCredito) semLimite(cliente.limiteCredito);
-    cliente.limiteCredito = arredondar(cliente.limiteCredito - reserva);
-  }
+  if (modalidade === 'A_PRAZO') conferirLimite(pedido, cliente);
   validarEstado(pedido);
 
   gravar(pedidos, clientes, produtos);
   return montar(pedido, clientes, ler<ColaboradorSalvo>(CHAVE_COLABORADORES), produtos);
 }
 
-/** PUT /pedidos/{id}/finalizar: marca como PAGO. No a prazo, o total volta para o limite do cliente. */
+/**
+ * PUT /pedidos/{id}/finalizar: marca como PAGO. No a prazo, o total volta para o limite do cliente (com
+ * crédito aprovado, o limite termina maior do que era antes do pedido: é o que o back faz, em confirmação).
+ */
 export async function finalizarPedidoLocal(id: number): Promise<{ id: number; valorTotal: number }> {
   const { pedidos, clientes, produtos } = carregarTudo();
   const pedido = ativos(pedidos).find((p) => p.id === id) ?? pedidoNaoExiste(id);
   if (pedido.statusPedido !== 'PENDENTE') {
-    falha(`O pedido nao pode ser finalizado pois nao esta pendente, status atual: ${pedido.statusPedido}`);
+    falha(`O pedido nao pode ser finalizado pois nao esta pendente, status atual: ${pedido.statusPedido}`, 409);
   }
+  const reservado = valorReservado(pedido);
   pedido.statusPedido = 'PAGO';
   validarEstado(pedido);
-  if (pedido.modalidadePagamento === 'A_PRAZO') {
-    const cliente = clientes.find((c) => c.id === pedido.clienteId)!;
-    cliente.limiteCredito = arredondar(cliente.limiteCredito + valorReservado(pedido));
-  }
+  const cliente = clientes.find((c) => c.id === pedido.clienteId)!;
+  cliente.limiteCredito = arredondar(cliente.limiteCredito + reservado);
   gravar(pedidos, clientes, produtos);
   return { id, valorTotal: pedido.valorTotal };
 }
@@ -339,9 +378,9 @@ export async function devolverPedidoLocal(id: number): Promise<{ id: number; ite
   const { pedidos, clientes, produtos } = carregarTudo();
   const pedido = ativos(pedidos).find((p) => p.id === id) ?? pedidoNaoExiste(id);
   const alugueis = pedido.itens.filter((i) => i.isAluguel);
-  if (alugueis.length === 0) falha('O pedido nao possui itens de aluguel para devolver');
+  if (alugueis.length === 0) falha('O pedido nao possui itens de aluguel para devolver', 409);
   const paraDevolver = alugueis.filter((i) => !i.dataDevolucao);
-  if (paraDevolver.length === 0) falha('Os alugueis deste pedido ja foram devolvidos');
+  if (paraDevolver.length === 0) falha('Os alugueis deste pedido ja foram devolvidos', 409);
   devolverEstoque(paraDevolver, produtos);
   for (const i of paraDevolver) i.dataDevolucao = hojeAAAAMMDD();
   validarEstado(pedido);
@@ -350,24 +389,25 @@ export async function devolverPedidoLocal(id: number): Promise<{ id: number; ite
 }
 
 /**
- * DELETE /pedidos/{id}: só pedido PENDENTE. O estoque volta e, no a prazo, o total volta para o
- * limite. É soft delete: o pedido some da listagem.
+ * DELETE /pedidos/{id}: só pedido PENDENTE e não vencido. O estoque volta e, no a prazo sem crédito
+ * pendente, o total volta para o limite. É soft delete: o pedido some da listagem.
  */
 export async function excluirPedidoLocal(id: number): Promise<{ id: number }> {
   const { pedidos, clientes, produtos } = carregarTudo();
   const pedido = ativos(pedidos).find((p) => p.id === id) ?? pedidoNaoExiste(id);
   if (pedido.statusPedido !== 'PENDENTE') {
-    falha(`O pedido de id: ${id} não pode ser excluído pois não está pendente, status atual: ${pedido.statusPedido}`);
+    falha(`O pedido de id: ${id} não pode ser excluído pois não está pendente, status atual: ${pedido.statusPedido}`, 409);
+  }
+  if (pedido.dataVencimento && pedido.dataVencimento < hojeAAAAMMDD()) {
+    falha('O pedido não pode ser deletado pois está vencido. Regularize o pagamento para poder deletar', 403);
   }
   devolverEstoque(pedido.itens, produtos);
-  if (pedido.modalidadePagamento === 'A_PRAZO') {
-    const cliente = clientes.find((c) => c.id === pedido.clienteId)!;
-    cliente.limiteCredito = arredondar(cliente.limiteCredito + valorReservado(pedido));
-  }
+  const cliente = clientes.find((c) => c.id === pedido.clienteId)!;
+  cliente.limiteCredito = arredondar(cliente.limiteCredito + valorReservado(pedido));
   pedido.excluido = true;
   gravar(pedidos, clientes, produtos);
   return { id };
 }
 
-/** Usado pela decisão de desconto (descontos.ts). */
+/** Usado pelas decisões de desconto e de crédito (descontos.ts e creditos.ts). */
 export { carregarTudo, gravar, validarEstado };

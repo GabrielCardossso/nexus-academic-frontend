@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import {
+  aguardaCredito,
   aguardaDesconto,
+  CLASSE_STATUS_CREDITO,
   CLASSE_STATUS_DESCONTO,
   estaVencido,
   percentual,
@@ -9,6 +11,7 @@ import {
   podeExcluir,
   podeFinalizar,
   ROTULO_PAGAMENTO,
+  ROTULO_STATUS_CREDITO,
   ROTULO_STATUS_DESCONTO,
   ROTULO_STATUS_PEDIDO,
   subtotalDe,
@@ -50,6 +53,16 @@ function detalhesDo(p: Pedido): Detalhe[] {
         (p.colaboradorDescontoNome ? ` · por ${p.colaboradorDescontoNome}` : ''),
       largo: true,
     },
+    !!p.statusAprovacaoCredito &&
+      p.statusAprovacaoCredito !== 'NAO_SOLICITADO' && {
+        rotulo: 'Crédito',
+        valor:
+          ROTULO_STATUS_CREDITO[p.statusAprovacaoCredito] +
+          (p.valorCreditoSolicitado != null ? ` · passou do limite em ${moeda.format(p.valorCreditoSolicitado)}` : '') +
+          (p.colaboradorCreditoNome ? ` · por ${p.colaboradorCreditoNome}` : '') +
+          (p.dataAtualizacaoCredito ? ` em ${dataBR(p.dataAtualizacaoCredito)}` : ''),
+        largo: true,
+      },
     !!p.modalidadePagamento && { rotulo: 'Pagamento', valor: ROTULO_PAGAMENTO[p.modalidadePagamento] },
     !!p.itens && { rotulo: 'Subtotal', valor: moeda.format(subtotalDe(p.itens)) },
     { rotulo: 'Total', valor: moeda.format(p.valorTotal) },
@@ -98,6 +111,11 @@ export default function PedidoCard({
               {ROTULO_STATUS_DESCONTO[p.statusAprovacaoDesconto]}
             </span>
           )}
+          {p.statusAprovacaoCredito && p.statusAprovacaoCredito !== 'NAO_SOLICITADO' && (
+            <span className={`selo ${CLASSE_STATUS_CREDITO[p.statusAprovacaoCredito]}`}>
+              {ROTULO_STATUS_CREDITO[p.statusAprovacaoCredito]}
+            </span>
+          )}
           {vencido && <span className="selo vencido">Vencido</span>}
         </div>
       </div>
@@ -121,7 +139,20 @@ export default function PedidoCard({
       {aguardaDesconto(p) && pendente && (
         <p className="aviso">
           Desconto{p.descontoSolicitado != null ? ` de ${percentual(p.descontoSolicitado)}` : ''} aguardando a decisão de um
-          colaborador: o pedido só pode ser finalizado depois.
+          gerente: o pedido só pode ser finalizado depois.
+        </p>
+      )}
+      {aguardaCredito(p) && pendente && (
+        <p className="aviso">
+          O total passou do limite do cliente
+          {p.valorCreditoSolicitado != null ? ` em ${moeda.format(p.valorCreditoSolicitado)}` : ''}: aguardando o Financeiro
+          liberar o crédito. O pedido só pode ser finalizado depois.
+        </p>
+      )}
+      {p.statusPedido === 'REJEITADO' && (
+        <p className="aviso erro">
+          Pedido rejeitado: o Financeiro reprovou o crédito{p.colaboradorCreditoNome ? ` (${p.colaboradorCreditoNome})` : ''}. Os
+          produtos voltaram ao estoque e o pedido não pode mais ser alterado.
         </p>
       )}
       {vencido && <p className="aviso erro">Pedido vencido: só pode ser finalizado (registrar o pagamento).</p>}
@@ -133,7 +164,13 @@ export default function PedidoCard({
               type="button"
               className="confirmar"
               disabled={!podeFinalizar(p)}
-              title={podeFinalizar(p) ? 'Registra o pagamento e marca o pedido como pago' : 'Aguardando a decisão do desconto'}
+              title={
+                podeFinalizar(p)
+                  ? 'Registra o pagamento e marca o pedido como pago'
+                  : aguardaCredito(p)
+                    ? 'Aguardando o Financeiro decidir o crédito'
+                    : 'Aguardando a decisão do desconto'
+              }
               onClick={() => onFinalizar(p)}
             >
               Finalizar (pago)

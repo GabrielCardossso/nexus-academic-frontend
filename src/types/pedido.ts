@@ -8,10 +8,16 @@ import type { ClienteCategoria } from './cliente';
 export type ModalidadePagamento = 'A_VISTA' | 'A_PRAZO';
 
 /**
- * enums/StatusPedido.java. Um status só: o pedido nasce PENDENTE e vira PAGO em "Finalizar".
- * REJEITADO existe no enum do back, mas nenhuma regra usa (hoje nenhum pedido fica assim).
+ * enums/StatusPedido.java. O pedido nasce PENDENTE e vira PAGO em "Finalizar". Vira REJEITADO quando o
+ * Financeiro reprova a solicitação de crédito (os produtos voltam ao estoque e ele não muda mais).
  */
 export type StatusPedido = 'PENDENTE' | 'PAGO' | 'REJEITADO';
+
+/**
+ * enums/StatusAprovacaoCredito.java. Pedido a prazo com total acima do limite disponível do cliente nasce
+ * PENDENTE e espera o Financeiro aprovar ou reprovar.
+ */
+export type StatusAprovacaoCredito = 'NAO_SOLICITADO' | 'PENDENTE' | 'APROVADO' | 'REPROVADO';
 
 /** enums/StatusAprovacaoDesconto.java. */
 export type StatusAprovacaoDesconto =
@@ -61,6 +67,14 @@ export interface Pedido {
   clienteClassificacao?: ClienteCategoria;
   colaboradorDescontoId?: number;
   colaboradorDescontoNome?: string | null;
+  /** Solicitação de crédito (pedido a prazo acima do limite). Ausente só quando o detalhe não carregou. */
+  statusAprovacaoCredito?: StatusAprovacaoCredito;
+  /** Quanto o total passava do limite disponível quando o crédito foi pedido. */
+  valorCreditoSolicitado?: number | null;
+  /** AAAA-MM-DD. O GET /pedidos/{id} do back não traz; só os dados locais preenchem. */
+  dataAtualizacaoCredito?: string | null;
+  colaboradorCreditoId?: number;
+  colaboradorCreditoNome?: string | null;
   itens?: ItemPedido[];
 }
 
@@ -93,14 +107,17 @@ export interface PedidoCriarRequest {
 /**
  * PUT /pedidos/{id}/editar (dtos/PedidoEditarRequest.java). Tudo opcional: o que não vier continua
  * como está. O cliente não muda. Os itens, se vierem, substituem todos (recotados pelo preço atual).
+ * Não tem data de vencimento: o back mantém a que o pedido já tem (à vista não tem nenhuma).
  */
 export interface PedidoEditarRequest {
   descricao?: string;
   descontoSolicitado?: number;
   modalidadePagamento?: ModalidadePagamento;
-  dataVencimento?: string;
   itensPedido?: ItemPedidoCriarRequest[];
 }
 
-/** Decisão de um colaborador sobre a solicitação (dtos/ResolverSolicitacaoDescontoRequest.java). */
-export type DecisaoDesconto = 'APROVADO' | 'REPROVADO';
+/**
+ * Decisão sobre uma solicitação: de desconto (dtos/ResolverSolicitacaoDescontoRequest.java, gerente) ou
+ * de crédito (dtos/ResolverSolicitacaoCreditoRequest.java, financeiro).
+ */
+export type Decisao = 'APROVADO' | 'REPROVADO';
