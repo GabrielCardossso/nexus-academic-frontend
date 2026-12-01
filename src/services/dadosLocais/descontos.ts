@@ -1,5 +1,5 @@
 /** Decisão de desconto nos dados locais, igual ao PedidoService.resolverSolicitacaoDesconto do back. */
-import { descontoAutorizadoNaDecisao, hojeAAAAMMDD, subtotalDe, totalComDesconto, valorReservado } from '../../regras';
+import { descontoAutorizadoNaDecisao, hojeAAAAMMDD, subtotalDe, totalComDesconto } from '../../regras';
 import type { Credencial, Decisao } from '../../types';
 import { arredondar } from '../../utils';
 import { ativos, falha } from './armazenamento';
@@ -18,6 +18,9 @@ export async function resolverDescontoLocal(
   const colaborador = autenticarLocal(credencial, 'GERENTE');
   const { pedidos, clientes, produtos } = carregarTudo();
   const pedido = ativos(pedidos).find((p) => p.id === pedidoId) ?? pedidoNaoExiste(pedidoId);
+  if (pedido.statusPedido !== 'PENDENTE') {
+    falha(`A solicitacao de desconto nao pode ser resolvida pois o pedido nao esta pendente, status atual: ${pedido.statusPedido}`, 409);
+  }
   if (pedido.statusAprovacaoDesconto !== 'PENDENTE') {
     falha(
       `A solicitacao de desconto nao pode ser resolvida pois nao esta pendente, status atual: ${pedido.statusAprovacaoDesconto}`,
@@ -29,17 +32,28 @@ export async function resolverDescontoLocal(
   }
 
   const cliente = clientes.find((c) => c.id === pedido.clienteId)!;
-  const reservaAntes = valorReservado(pedido);
+  const totalAntes = pedido.valorTotal;
   pedido.colaboradorDescontoId = colaborador.id;
   pedido.statusAprovacaoDesconto = decisao;
   pedido.dataAtualizacaoDesconto = hojeAAAAMMDD();
 
   pedido.descontoAutorizado = descontoAutorizadoNaDecisao(pedido, decisao === 'APROVADO', cliente.categoria);
   pedido.valorTotal = totalComDesconto(subtotalDe(pedido.itens), pedido.descontoAutorizado);
-  // A prazo: o limite passa a segurar o total novo no lugar do antigo. Com o crédito pendente nada estava
-  // reservado (reservaAntes = 0) e nada muda no limite. O back hoje devolve a diferença mesmo assim e o
-  // limite sobe sem motivo (bug avisado ao Lucas); aqui fica a regra pretendida.
-  if (reservaAntes > 0) cliente.limiteCredito = arredondar(cliente.limiteCredito + (reservaAntes - pedido.valorTotal));
+  // ajustarLimiteAposMudancaDeValor do back (só a prazo, e só quando o total muda: APROVADO ou REPROVADO de VIP):
+  //  - sem crédito pendente: o limite passa a segurar o total novo no lugar do antigo;
+  //  - com crédito pendente (nada estava reservado): se o total novo ainda passa do limite, o crédito pedido
+  //    acompanha o total; se passou a caber, a solicitação sai do Financeiro e o total é reservado.
+  if (pedido.modalidadePagamento === 'A_PRAZO' && (decisao === 'APROVADO' || cliente.categoria === 'VIP')) {
+    if (pedido.statusAprovacaoCredito !== 'PENDENTE') {
+      cliente.limiteCredito = arredondar(cliente.limiteCredito + (totalAntes - pedido.valorTotal));
+    } else if (pedido.valorTotal > cliente.limiteCredito) {
+      pedido.valorCreditoSolicitado = arredondar(pedido.valorTotal - cliente.limiteCredito);
+    } else {
+      pedido.statusAprovacaoCredito = 'NAO_SOLICITADO';
+      pedido.valorCreditoSolicitado = null;
+      cliente.limiteCredito = arredondar(cliente.limiteCredito - pedido.valorTotal);
+    }
+  }
   validarEstado(pedido);
 
   gravar(pedidos, clientes, produtos);

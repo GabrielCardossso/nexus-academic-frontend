@@ -1,12 +1,9 @@
 /**
- * Pedidos nos dados locais, iguais ao PedidoService do back 0e59624 (mesmas validações, mesma ordem e as
+ * Pedidos nos dados locais, iguais ao PedidoService do back 5b42a8d (mesmas validações, mesma ordem e as
  * mesmas mensagens): criar, editar, listar, finalizar, devolver e excluir.
  * As travas que só o front tem ficam na tela (regras/pedido.ts e mensagens.ts), não aqui.
- *
- * DIFERENÇAS DE PROPÓSITO (bugs do back, avisados ao Lucas; aqui fica a regra pretendida):
- *  - o back recusa (409 "rejeitado por limite") pedido à vista de cliente sem limite e pedido a prazo que
- *    ocupe mais da metade do limite (validarPedidoNumEstadoValido roda depois de reservar). Aqui não.
- *  - o back dá 500 ao excluir pedido à vista (vencimento nulo). Aqui exclui.
+ * Os bugs do back que o front contornava (limite barrando à vista, 500 ao excluir à vista, edição sem
+ * vencimento) foram corrigidos no 5b42a8d e no 72fd757; o que ainda falta está em "Ainda falta no back" no README.
  */
 import {
   creditoParaPrazo,
@@ -14,6 +11,7 @@ import {
   descontoNaEdicao,
   descontoPermitido,
   hojeAAAAMMDD,
+  estaVencido,
   MSG_INADIMPLENTE_SEM_PRAZO,
   MSG_PRAZO_SEM_VENCIMENTO,
   subtotalDe,
@@ -168,9 +166,13 @@ function validarDesconto(d: number | undefined) {
 function criarItens(req: ItemPedidoCriarRequest[], produtos: ProdutoSalvo[]): ItemSalvo[] {
   const ids = new Set(req.map((i) => i.codigoIdProduto));
   const encontrados = ativos(produtos).filter((p) => ids.has(p.id));
-  if (encontrados.length !== ids.size) falha('Nao foram encontrados produtos para os codigos informados no pedido', 400);
+  if (encontrados.length !== ids.size) falha('Nao foram encontrados produtos para os codigos informados no pedido', 404);
   return req.map((i) => {
     const produto = encontrados.find((p) => p.id === i.codigoIdProduto)!;
+    // Só produto DISPONIVEL entra em pedido (back 72fd757).
+    if (produto.status !== 'DISPONIVEL') {
+      falha(`O produto ${produto.nome} não está disponível para pedidos. Status atual: ${produto.status}`, 409);
+    }
     if (produto.estoque - i.quantidade < 0) {
       falha(
         `A operação não foi executada pois o estoque disponível: ${produto.estoque} não é suficiente. Quantidade requisitada para baixa: ${i.quantidade}`,
@@ -199,7 +201,7 @@ export function devolverEstoque(itens: ItemSalvo[], produtos: ProdutoSalvo[]) {
   }
 }
 
-/** validarPedidoNumEstadoValido, sem a recusa por limite (ver o topo do arquivo). */
+/** validarPedidoNumEstadoValido (o back não recusa mais por limite desde o 5b42a8d). */
 function validarEstado(p: PedidoSalvo) {
   if (p.statusPedido !== 'PENDENTE' && p.statusAprovacaoDesconto === 'PENDENTE') {
     falha('O pedido nao pode ser concluido pois contem uma solicitacao de desconto pendente de autorizacao', 409);
@@ -299,26 +301,29 @@ export async function criarPedidoLocal(req: PedidoCriarRequest): Promise<{ id: n
 }
 
 /**
- * PUT /pedidos/{id}/editar (PedidoService.editarPedido). Só pedido PENDENTE. O que não vier no corpo
- * continua igual. Os itens, se vierem, substituem todos e são recotados pelo preço atual.
- * Não recebe vencimento: à vista → a prazo só passa se o pedido já tiver um (o back apaga o vencimento
- * quando o pedido vai para à vista).
+ * PUT /pedidos/{id}/editar (PedidoService.editarPedido). Só pedido PENDENTE e não vencido. O que não vier
+ * no corpo continua igual. Os itens, se vierem, substituem todos e são recotados pelo preço atual.
+ * O vencimento, se vier, vale para o a prazo (e é obrigatório para virar a prazo); indo para à vista, sai.
  */
 export async function editarPedidoLocal(id: number, req: PedidoEditarRequest): Promise<Pedido> {
   validarDesconto(req.descontoSolicitado);
+  validarFutura(req.dataVencimento, 'dataVencimento');
   if (req.itensPedido) validarItensRequest(req.itensPedido);
 
   const { pedidos, clientes, produtos } = carregarTudo();
   const pedido = ativos(pedidos).find((p) => p.id === id) ?? pedidoNaoExiste(id);
   if (pedido.statusPedido !== 'PENDENTE') falha('Esse pedido já foi pago e não pode mais ser editado', 403);
+  if (estaVencido(pedido)) falha('O pedido não pode ser editado pois está vencido. Regularize o pagamento para poder editar', 403);
 
   const cliente = clientes.find((c) => c.id === pedido.clienteId)!;
   const eraAPrazo = pedido.modalidadePagamento === 'A_PRAZO';
   const reservaAnterior = valorReservado(pedido); // 0 com crédito pendente (nada estava reservado)
   const modalidade = req.modalidadePagamento ?? pedido.modalidadePagamento;
 
-  if (modalidade === 'A_PRAZO' && !pedido.dataVencimento) falha(MSG_PRAZO_SEM_VENCIMENTO, 400);
+  const dataVencimento = req.dataVencimento ?? pedido.dataVencimento;
+  if (modalidade === 'A_PRAZO' && !dataVencimento) falha(MSG_PRAZO_SEM_VENCIMENTO, 400);
   if (modalidade === 'A_PRAZO' && !eraAPrazo && clienteEhInadimplente(cliente.id, pedidos)) falha(MSG_INADIMPLENTE_SEM_PRAZO, 403);
+  if (modalidade === 'A_PRAZO') pedido.dataVencimento = dataVencimento;
   if (modalidade === 'A_VISTA' && eraAPrazo) {
     pedido.dataVencimento = null;
     pedido.statusAprovacaoCredito = 'NAO_SOLICITADO';
@@ -327,7 +332,7 @@ export async function editarPedidoLocal(id: number, req: PedidoEditarRequest): P
   }
   if (req.descricao != null) pedido.descricao = req.descricao;
   if (req.itensPedido) {
-    if (req.itensPedido.length === 0) falha('Nao foram encontrados produtos para os codigos informados no pedido', 400);
+    if (req.itensPedido.length === 0) falha('O pedido precisa ter pelo menos um item', 400);
     devolverEstoque(pedido.itens, produtos);
     pedido.itens = criarItens(req.itensPedido, produtos);
   }
@@ -377,6 +382,8 @@ export async function finalizarPedidoLocal(id: number): Promise<{ id: number; va
 export async function devolverPedidoLocal(id: number): Promise<{ id: number; itensDevolvidos: number }> {
   const { pedidos, clientes, produtos } = carregarTudo();
   const pedido = ativos(pedidos).find((p) => p.id === id) ?? pedidoNaoExiste(id);
+  // Ao reprovar o crédito o estoque já voltou (e os aluguéis ficam marcados como devolvidos).
+  if (pedido.statusPedido === 'REJEITADO') falha('O pedido foi rejeitado e o estoque dos alugueis ja foi devolvido', 409);
   const alugueis = pedido.itens.filter((i) => i.isAluguel);
   if (alugueis.length === 0) falha('O pedido nao possui itens de aluguel para devolver', 409);
   const paraDevolver = alugueis.filter((i) => !i.dataDevolucao);

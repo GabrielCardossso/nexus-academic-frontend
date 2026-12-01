@@ -19,8 +19,9 @@ export class ErroApi extends Error {
 export const statusDoErro = (err: unknown): number | undefined => (err instanceof ErroApi ? err.status : undefined);
 
 /**
- * Autenticação (Spring Security, HTTP Basic). O back não tem login nem sessão: só as decisões de
- * desconto (GERENTE) e de crédito (FINANCEIRO) exigem usuário e senha, enviados a cada requisição.
+ * Autenticação (Spring Security, HTTP Basic). O back não tem login nem sessão: as decisões de desconto
+ * (GERENTE), as de crédito (FINANCEIRO) e o cadastro, a edição, a desativação e a reativação de colaboradores
+ * (GERENTE) exigem usuário e senha, enviados a cada requisição.
  * O back não manda "WWW-Authenticate" no 401, então o navegador não abre a janela de senha dele.
  */
 function cabecalhoBasic(credencial: Credencial): Record<string, string> {
@@ -77,10 +78,11 @@ async function requisicao<T>(metodo: string, endpoint: string, body?: unknown, c
 }
 
 export const get = <T>(endpoint: string) => requisicao<T>('GET', endpoint);
-export const post = <T>(endpoint: string, body: unknown) => requisicao<T>('POST', endpoint, body);
+export const post = <T>(endpoint: string, body: unknown, credencial?: Credencial) =>
+  requisicao<T>('POST', endpoint, body, credencial);
 export const put = <T>(endpoint: string, body?: unknown, credencial?: Credencial) =>
   requisicao<T>('PUT', endpoint, body, credencial);
-export const del = <T>(endpoint: string) => requisicao<T>('DELETE', endpoint);
+export const del = <T>(endpoint: string, credencial?: Credencial) => requisicao<T>('DELETE', endpoint, undefined, credencial);
 
 /** Lista do back (array simples; se um dia vier paginado, lê o "content" do Page<T>). */
 export async function getLista<T>(endpoint: string): Promise<T[]> {

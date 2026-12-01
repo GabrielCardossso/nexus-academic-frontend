@@ -8,7 +8,6 @@ import {
   descontoNaEdicao,
   erroDataFutura,
   hojeAAAAMMDD,
-  MSG_EDICAO_SEM_PRAZO,
   MSG_INADIMPLENTE_NAO_AUMENTA,
   MSG_INADIMPLENTE_SEM_DESCONTO,
   MSG_INADIMPLENTE_SEM_PRAZO,
@@ -78,13 +77,13 @@ export default function PedidoForm({
   const [enviando, setEnviando] = useState(false);
 
   const eraAPrazo = original?.modalidadePagamento === 'A_PRAZO';
-  // Na edição o vencimento não muda: o PedidoEditarRequest do back não recebe data. O pedido a prazo
-  // continua com a que tem; o pedido à vista não tem nenhuma e por isso não vira a prazo (o back responderia
-  // "precisam de uma data de vencimento"; bug avisado ao Lucas).
-  const vencimentoTravado = editando && !!original!.dataVencimento;
-  const semPrazoNaEdicao = editando && !original!.dataVencimento;
+  // Na edição dá para trocar o vencimento e virar a prazo (o PedidoEditarRequest recebe dataVencimento desde
+  // o back 5b42a8d). O vencimento só vai no corpo quando muda ou quando o pedido vira a prazo.
+  const entraNoAPrazo = editando && !eraAPrazo && modalidade === 'A_PRAZO';
+  const vencimentoMudou = editando && modalidade === 'A_PRAZO' && dataVencimento !== (original!.dataVencimento ?? '');
+  const enviarVencimento = modalidade === 'A_PRAZO' && (!editando || entraNoAPrazo || vencimentoMudou);
   // A prazo → à vista: o back apaga o vencimento, cancela a solicitação de crédito e devolve ao limite o
-  // que o pedido reservava. Depois disso o pedido não volta para a prazo na edição.
+  // que o pedido reservava.
   const saiDoAPrazo = eraAPrazo && modalidade === 'A_VISTA';
   const creditoOriginal = original?.statusAprovacaoCredito;
 
@@ -107,7 +106,7 @@ export default function PedidoForm({
     (original?.itens ?? [])
       .filter((i) => i.produtoId === id && !(i.isAluguel && i.dataDevolucao))
       .reduce((s, i) => s + i.quantidade, 0);
-  // TRAVA DO FRONT: produto INDISPONIVEL ou DESATIVADO não entra em pedido (o back hoje aceita).
+  // Produto INDISPONIVEL ou DESATIVADO não entra em pedido (o back também recusa, desde o 72fd757).
   const disponiveis = produtos
     .map((p) => ({ ...p, estoque: p.estoque + qtdOriginal(p.id) }))
     .filter((p) => (p.status !== 'INDISPONIVEL' && p.status !== 'DESATIVADO' && p.estoque > 0) || qtdOriginal(p.id) > 0);
@@ -228,8 +227,7 @@ export default function PedidoForm({
       }
     }
     if (inadimplente && modalidade === 'A_PRAZO' && !eraAPrazo) return setErro(MSG_INADIMPLENTE_SEM_PRAZO);
-    if (modalidade === 'A_PRAZO' && semPrazoNaEdicao) return setErro(MSG_EDICAO_SEM_PRAZO);
-    if (modalidade === 'A_PRAZO' && !editando) {
+    if (enviarVencimento) {
       const erroData = erroDataFutura(dataVencimento, 'a data de vencimento do pedido');
       if (erroData) return setErro(erroData);
     }
@@ -242,10 +240,11 @@ export default function PedidoForm({
       : '';
     try {
       if (original) {
-        // Edição parcial: só vai o que mudou (o back mantém o resto). O vencimento não vai: o back não recebe.
+        // Edição parcial: só vai o que mudou (o back mantém o resto).
         const corpo: PedidoEditarRequest = {
           descricao: descricao.trim(),
           modalidadePagamento: modalidade,
+          ...(enviarVencimento ? { dataVencimento } : {}),
           ...(enviarDesconto ? { descontoSolicitado: fracao } : {}),
           ...(itensMudaram ? { itensPedido: itensParaEnviar() } : {}),
         };
@@ -433,14 +432,8 @@ export default function PedidoForm({
               {
                 valor: 'A_PRAZO',
                 rotulo: 'A prazo',
-                detalhe: vencimentoTravado
-                  ? 'vencimento mantido'
-                  : semPrazoNaEdicao
-                    ? 'indisponível na edição'
-                    : inadimplente
-                      ? 'indisponível (inadimplente)'
-                      : 'escolha o vencimento',
-                desabilitada: (inadimplente && !eraAPrazo) || semPrazoNaEdicao,
+                detalhe: inadimplente && !eraAPrazo ? 'indisponível (inadimplente)' : 'escolha o vencimento',
+                desabilitada: inadimplente && !eraAPrazo,
               },
             ]}
           />
@@ -450,11 +443,9 @@ export default function PedidoForm({
             <span>Vencimento</span>
             <input
               type="date"
-              min={vencimentoTravado ? undefined : hojeAAAAMMDD(1)}
+              min={hojeAAAAMMDD(1)}
               value={dataVencimento}
               onChange={(e) => setDataVencimento(e.target.value)}
-              disabled={vencimentoTravado}
-              title={vencimentoTravado ? 'O vencimento de um pedido não muda na edição.' : undefined}
               required
             />
           </label>
@@ -558,16 +549,22 @@ export default function PedidoForm({
           no limite do cliente.
         </p>
       )}
-      {vencimentoTravado && modalidade === 'A_PRAZO' && (
-        <p className="dica">O vencimento do pedido não muda na edição (fica {dataBR(original!.dataVencimento)}).</p>
+      {entraNoAPrazo && (
+        <p className="aviso">
+          Indo para a prazo, o total passa a sair do limite de crédito do cliente (ou vira solicitação de crédito, se
+          passar do limite).
+        </p>
       )}
-      {semPrazoNaEdicao && <p className="dica">{MSG_EDICAO_SEM_PRAZO}</p>}
+      {vencimentoMudou && !entraNoAPrazo && original!.dataVencimento && (
+        <p className="dica">
+          O vencimento muda de {dataBR(original!.dataVencimento)} para {dataBR(dataVencimento)}.
+        </p>
+      )}
       {saiDoAPrazo && (
         <p className="aviso">
           Atenção: indo para à vista, o vencimento {dataBR(original!.dataVencimento)} sai do pedido
           {reservaOriginal > 0 ? ` e ${moeda.format(reservaOriginal)} reservados voltam para o limite do cliente` : ''}
-          {creditoOriginal === 'PENDENTE' ? ', e a solicitação de crédito sai do Financeiro' : ''}. Depois disso o pedido não
-          volta para a prazo na edição.
+          {creditoOriginal === 'PENDENTE' ? ', e a solicitação de crédito sai do Financeiro' : ''}.
         </p>
       )}
       {totalMudou && (

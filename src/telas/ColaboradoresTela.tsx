@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import Aviso from '../components/comum/Aviso';
 import BotaoDestaque from '../components/comum/BotaoDestaque';
 import ConfirmarModal from '../components/comum/ConfirmarModal';
+import { AvisoSenhaMock, LoginDecisaoModal, useDecisaoComLogin } from '../components/comum/LoginDecisao';
 import Modal from '../components/comum/Modal';
 import Selecao from '../components/comum/Selecao';
 import {
@@ -12,12 +13,23 @@ import {
   listarPedidos,
   reativarColaborador,
 } from '../services/api';
-import { creditoDecidido, DECIDE_SETOR, decididoPorColaborador, ROTULO_SETOR } from '../regras';
-import type { Colaborador, Pedido, TipoColaborador } from '../types';
+import { creditoDecidido, DECIDE_SETOR, decididoPorColaborador, ROTULO_SETOR, SENHA_MINIMA } from '../regras';
+import type { Colaborador, ColaboradorEditarRequest, Credencial, Pedido, TipoColaborador } from '../types';
 import { campo, formatarCpf, type Mensagem } from '../utils';
 
 const FORM_VAZIO = { nome: '', cpf: '', email: '', username: '', password: '' };
 const SETORES: TipoColaborador[] = ['GERENTE', 'FINANCEIRO'];
+
+/**
+ * O que espera o login de gerente: o back exige usuário e senha de alguém da Gerência para cadastrar, editar,
+ * desativar e reativar colaboradores (só listar é aberto).
+ */
+type Acao =
+  | { tipo: 'salvar'; editandoId: number | null; dados: ColaboradorEditarRequest }
+  | { tipo: 'desativar' | 'reativar'; colaborador: Colaborador };
+
+const MSG_ULTIMO_GERENTE =
+  'é o único gerente ativo. Sem gerente, ninguém mais consegue cadastrar, editar ou reativar colaboradores nem decidir descontos. Cadastre outro gerente antes.';
 
 export default function ColaboradoresTela() {
   const [colaboradores, setColaboradores] = useState<Colaborador[] | null>(null); // null = carregando
@@ -31,10 +43,8 @@ export default function ColaboradoresTela() {
   const [setor, setSetor] = useState<TipoColaborador | ''>('');
   const [setorOriginal, setSetorOriginal] = useState<TipoColaborador | null>(null);
   const [erroForm, setErroForm] = useState<string | null>(null);
-  const [enviando, setEnviando] = useState(false);
 
   const [desativando, setDesativando] = useState<Colaborador | null>(null);
-  const [processando, setProcessando] = useState(false);
 
   const onChange = campo(setForm);
 
@@ -74,6 +84,69 @@ export default function ColaboradoresTela() {
     setFormAberto(true);
   }
 
+  /** Gerentes ativos (no modo local a lista traz também os desativados). */
+  const gerentesAtivos = (colaboradores ?? []).filter((c) => c.ativo !== false && c.setor === 'GERENTE');
+  const ehUltimoGerente = (c: Colaborador) =>
+    c.setor === 'GERENTE' && gerentesAtivos.length === 1 && gerentesAtivos[0].id === c.id;
+
+  async function executar(acao: Acao, gerente: Credencial) {
+    if (acao.tipo === 'salvar') {
+      if (acao.editandoId === null) await cadastrarColaborador({ ...acao.dados, password: acao.dados.password ?? '' }, gerente);
+      else await editarColaborador(acao.editandoId, acao.dados, gerente);
+    } else if (acao.tipo === 'desativar') {
+      await excluirColaborador(acao.colaborador.id, gerente);
+    } else {
+      await reativarColaborador(acao.colaborador.id, gerente);
+    }
+  }
+
+  /**
+   * A credencial guardada deixa de valer quando o próprio gerente troca a senha ou o usuário, sai da Gerência
+   * ou se desativa: aí a tela esquece o login e pede de novo na próxima alteração.
+   */
+  function mexeuNoProprioLogin(acao: Acao, gerente: string) {
+    if (acao.tipo === 'desativar') return acao.colaborador.username === gerente;
+    if (acao.tipo !== 'salvar' || acao.editandoId === null) return false;
+    const original = (colaboradores ?? []).find((c) => c.id === acao.editandoId);
+    if (original?.username !== gerente) return false;
+    return !!acao.dados.password || acao.dados.username.trim() !== gerente || acao.dados.setor !== 'GERENTE';
+  }
+
+  // Decidido com a credencial usada de fato (no primeiro login, o "logado" da tela ainda é null).
+  const esquecerLogin = useRef(false);
+  const login = useDecisaoComLogin<Acao>({
+    setor: 'GERENTE',
+    oQueFaz: 'cadastra e altera colaboradores',
+    decidir: async (acao, gerente) => {
+      await executar(acao, gerente);
+      esquecerLogin.current = mexeuNoProprioLogin(acao, gerente.username);
+      const nome = (colaboradores ?? []).find((c) => c.username === gerente.username)?.nome ?? gerente.username;
+      return { nomeColaborador: nome };
+    },
+    aoDecidir: async (acao) => {
+      if (esquecerLogin.current) login.sair();
+      const nome = acao.tipo === 'salvar' ? acao.dados.nome.trim() : acao.colaborador.nome;
+      const feito =
+        acao.tipo === 'salvar'
+          ? acao.editandoId === null
+            ? 'cadastrado'
+            : 'atualizado'
+          : acao.tipo === 'desativar'
+            ? 'desativado'
+            : 'reativado';
+      setAviso({ tipo: 'sucesso', texto: `Colaborador "${nome}" ${feito}!` });
+      if (acao.tipo === 'salvar') setFormAberto(false);
+      await carregar();
+    },
+    // Erro que não é de login: no formulário, aparece nele (ex.: e-mail repetido); nos botões, no aviso.
+    aoFalhar: async (mensagem, acao) => {
+      if (acao.tipo === 'salvar') setErroForm(mensagem);
+      else setAviso({ tipo: 'erro', texto: mensagem });
+      await carregar();
+    },
+  });
+  const enviando = login.decidindo;
+
   const fecharForm = useCallback(() => setFormAberto(false), []);
   const fecharAviso = useCallback(() => setAviso(null), []);
   const cancelarDesativar = useCallback(() => setDesativando(null), []);
@@ -87,8 +160,16 @@ export default function ColaboradoresTela() {
     if (editandoId !== null && form.password && !form.password.trim()) {
       return setErroForm('A senha nova não pode ser só espaços. Deixe em branco para manter a atual.');
     }
+    // O back recusa senha com menos de 8 caracteres (no cadastro e quando a edição troca a senha).
+    if (form.password && form.password.length < SENHA_MINIMA) return setErroForm(`A senha precisa ter pelo menos ${SENHA_MINIMA} caracteres.`);
+    // O último gerente não sai da Gerência: o sistema ficaria sem ninguém que altere colaboradores. O back
+    // também recusa (409, desde o 72fd757); a tela só avisa antes de pedir o login.
+    const original = (colaboradores ?? []).find((c) => c.id === editandoId);
+    if (original && setor !== 'GERENTE' && ehUltimoGerente(original)) {
+      return setErroForm(`${original.nome} ${MSG_ULTIMO_GERENTE}`);
+    }
     const outros = (colaboradores ?? []).filter((c) => c.ativo !== false && c.id !== editandoId);
-    // TRAVA DO FRONT: no cadastro o back não confere CPF repetido (só na edição); a tela confere nos dois.
+    // O back também confere CPF repetido; a tela só adianta a mensagem.
     const cpf = form.cpf.replace(/\D/g, ''); // só dígitos: "123.456.789-09" → "12345678909"
     if (outros.some((c) => c.cpf === cpf)) return setErroForm('Já existe um colaborador ativo com esse CPF.');
     // TRAVA DO FRONT: o login (HTTP Basic) separa usuário e senha pelo primeiro ":"; com ":" no usuário, ele nunca entra.
@@ -102,34 +183,48 @@ export default function ColaboradoresTela() {
       return setErroForm(`O usuário "${username}" é do colaborador desativado ${desativado.nome}. Reative o cadastro dele.`);
     }
 
-    setEnviando(true);
-    try {
-      const dados = { ...form, setor };
-      if (editandoId === null) await cadastrarColaborador(dados);
-      else await editarColaborador(editandoId, { ...dados, password: form.password || undefined });
-      setAviso({ tipo: 'sucesso', texto: `Colaborador "${form.nome.trim()}" ${editandoId === null ? 'cadastrado' : 'atualizado'}!` });
-      setFormAberto(false);
-      await carregar();
-    } catch (err) {
-      setErroForm((err as Error).message);
-    } finally {
-      setEnviando(false);
-    }
+    const dados = { ...form, setor, password: editandoId === null ? form.password : form.password || undefined };
+    login.pedir({ tipo: 'salvar', editandoId, dados });
   }
 
-  async function mudarAtivo(c: Colaborador, ativo: boolean) {
+  function pedirDesativar(c: Colaborador) {
     setAviso(null);
-    setProcessando(true);
-    try {
-      await (ativo ? reativarColaborador(c.id) : excluirColaborador(c.id));
-      setAviso({ tipo: 'sucesso', texto: `Colaborador "${c.nome}" ${ativo ? 'reativado' : 'desativado'}.` });
-      await carregar();
-    } catch (err) {
-      setAviso({ tipo: 'erro', texto: (err as Error).message });
-    } finally {
-      setProcessando(false);
-      setDesativando(null);
+    // Sem gerente ativo, ninguém mais consegue reativar nem cadastrar. O back também recusa (409).
+    if (ehUltimoGerente(c)) {
+      setAviso({ tipo: 'erro', texto: `Não dá para desativar: ${c.nome} ${MSG_ULTIMO_GERENTE}` });
+      return;
     }
+    // Ninguém desativa a si mesmo (o back responde 409). Só dá para saber antes se o login já está guardado.
+    if (login.logado?.username === c.username) {
+      setAviso({ tipo: 'erro', texto: 'Você não pode desativar o seu próprio cadastro. Peça para outro gerente.' });
+      return;
+    }
+    setDesativando(c);
+  }
+
+  function mudarAtivo(c: Colaborador, ativo: boolean) {
+    setAviso(null);
+    setDesativando(null);
+    login.pedir({ tipo: ativo ? 'reativar' : 'desativar', colaborador: c });
+  }
+
+  /** Resumo da ação no popup de login. */
+  function resumoDaAcao(acao: Acao | null) {
+    if (!acao) return null;
+    if (acao.tipo === 'salvar') {
+      return (
+        <p>
+          {acao.editandoId === null ? 'Cadastrar' : 'Salvar as alterações de'} <strong>{acao.dados.nome.trim()}</strong> (
+          {ROTULO_SETOR[acao.dados.setor]}).
+        </p>
+      );
+    }
+    return (
+      <p>
+        {acao.tipo === 'desativar' ? 'Desativar' : 'Reativar'} <strong>{acao.colaborador.nome}</strong> (
+        {ROTULO_SETOR[acao.colaborador.setor]}).
+      </p>
+    );
   }
 
   /** Quantas solicitações o colaborador já decidiu (descontos e créditos). */
@@ -157,6 +252,18 @@ export default function ColaboradoresTela() {
       </div>
 
       <Aviso msg={aviso} onFechar={fecharAviso} />
+
+      {login.logado ? (
+        <p className="dica quem-decide">
+          Alterando como <strong>{login.logado.nome}</strong> ({login.logado.username}, {ROTULO_SETOR.GERENTE}).{' '}
+          <button type="button" className="link" onClick={login.sair}>
+            Trocar colaborador
+          </button>
+        </p>
+      ) : (
+        <p className="dica">Cadastrar, editar, desativar e reativar pedem o usuário e a senha de alguém da Gerência.</p>
+      )}
+      <AvisoSenhaMock />
 
       {erroLista && <p className="msg erro">{erroLista}</p>}
       {colaboradores === null && <p className="vazio">Carregando colaboradores...</p>}
@@ -189,11 +296,11 @@ export default function ColaboradoresTela() {
                   Editar
                 </button>
                 {ativo ? (
-                  <button type="button" className="secundario" onClick={() => setDesativando(c)}>
+                  <button type="button" className="secundario" onClick={() => pedirDesativar(c)} disabled={enviando}>
                     Desativar
                   </button>
                 ) : (
-                  <button type="button" className="secundario" disabled={processando} onClick={() => mudarAtivo(c, true)}>
+                  <button type="button" className="secundario" disabled={enviando} onClick={() => mudarAtivo(c, true)}>
                     Reativar
                   </button>
                 )}
@@ -207,7 +314,7 @@ export default function ColaboradoresTela() {
         aberto={formAberto}
         titulo={editandoId === null ? 'Novo colaborador' : 'Editar colaborador'}
         onFechar={fecharForm}
-        bloqueado={enviando}
+        bloqueado={enviando || login.modal.aberto}
       >
         <form className="form" onSubmit={handleSubmit}>
           <div className="form-grade">
@@ -262,14 +369,18 @@ export default function ColaboradoresTela() {
                 name="password"
                 type="password"
                 autoComplete="new-password"
-                placeholder={editandoId === null ? '' : 'em branco = mantém a atual'}
+                placeholder={editandoId === null ? `mínimo ${SENHA_MINIMA} caracteres` : 'em branco = mantém a atual'}
                 value={form.password}
                 onChange={onChange}
+                minLength={SENHA_MINIMA}
                 required={editandoId === null}
               />
             </label>
           </div>
-          <p className="dica">O usuário e a senha são pedidos na hora de aprovar ou reprovar uma solicitação do setor.</p>
+          <p className="dica">
+            O usuário e a senha são pedidos na hora de aprovar ou reprovar uma solicitação do setor (e, na Gerência, para
+            alterar colaboradores). A senha precisa ter pelo menos {SENHA_MINIMA} caracteres.
+          </p>
           {mudouSetor && (
             <p className="aviso">
               Mudando de {ROTULO_SETOR[setorOriginal!]} para {ROTULO_SETOR[setor as TipoColaborador]}, o colaborador deixa de
@@ -296,7 +407,7 @@ export default function ColaboradoresTela() {
         aberto={desativando !== null}
         titulo="Desativar colaborador?"
         textoConfirmar="Desativar"
-        carregando={processando}
+        carregando={enviando}
         onConfirmar={() => desativando && mudarAtivo(desativando, false)}
         onCancelar={cancelarDesativar}
       >
@@ -312,6 +423,19 @@ export default function ColaboradoresTela() {
           </>
         )}
       </ConfirmarModal>
+
+      <LoginDecisaoModal
+        {...login.modal}
+        titulo="Login de gerente"
+        textoConfirmar="Entrar e confirmar"
+        dica={
+          <>
+            Só a <strong>Gerência</strong> cadastra e altera colaboradores. Informe o usuário e a senha de um gerente.
+          </>
+        }
+      >
+        {resumoDaAcao(login.aguardando)}
+      </LoginDecisaoModal>
     </>
   );
 }

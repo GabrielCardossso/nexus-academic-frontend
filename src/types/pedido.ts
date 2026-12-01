@@ -114,6 +114,8 @@ export interface PedidoEditarRequest {
   descontoSolicitado?: number;
   modalidadePagamento?: ModalidadePagamento;
   itensPedido?: ItemPedidoCriarRequest[];
+  /** AAAA-MM-DD, futura (@Future). Obrigatória para virar a prazo; no a prazo, troca o vencimento. */
+  dataVencimento?: string;
 }
 
 /**

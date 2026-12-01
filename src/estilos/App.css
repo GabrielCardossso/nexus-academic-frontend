@@ -511,6 +511,12 @@ button.secundario:hover:not(:disabled) {
   color: #57606a;
 }
 
+/* Seção abaixo da lista principal (ex.: produtos excluídos) */
+.subtitulo {
+  margin: 28px 0 4px;
+  font-size: 1.1rem;
+}
+
 /* ---------- Lista de registros (clientes, produtos, pedidos) ---------- */
 .itens {
   list-style: none;

@@ -26,6 +26,7 @@ function validarCampos(dados: ClienteCriarRequest): ClienteCriarRequest {
 }
 
 export async function cadastrarClienteLocal(entrada: ClienteCriarRequest): Promise<ClienteCriarResponse> {
+  if (!entrada.telefone?.trim()) falha('telefone: não deve estar em branco', 400); // @NotBlank no cadastro (back 72fd757)
   const dados = validarCampos(entrada);
   const clientes = ler<ClienteSalvo>(CHAVE_CLIENTES);
   const desativado = clientes.find((c) => c.excluido && (c.cnpj === dados.cnpj || c.email === dados.email));
@@ -69,7 +70,7 @@ export async function listarClientesLocal(): Promise<ClienteListarResponse[]> {
 export async function editarClienteLocal(id: number, entrada: ClienteEditarRequest): Promise<ClienteSalvo> {
   const clientes = ler<ClienteSalvo>(CHAVE_CLIENTES);
   const atual = ativos(clientes).find((c) => c.id === id);
-  if (!atual) falha(`A operação não foi executada pois o cliente informado id: ${id} não existe`);
+  if (!atual) falha(`A operação não foi executada pois o cliente informado id: ${id} não existe`, 404);
   // O que não vem (limite, CNPJ vazio) continua como está, igual ao ClienteMapper do back (ignora nulos).
   const dados = validarCampos({
     ...entrada,
@@ -86,7 +87,7 @@ export async function editarClienteLocal(id: number, entrada: ClienteEditarReque
 export async function excluirClienteLocal(id: number): Promise<ClienteSalvo> {
   const clientes = ler<ClienteSalvo>(CHAVE_CLIENTES);
   const atual = ativos(clientes).find((c) => c.id === id);
-  if (!atual) falha(`A operação não foi executada pois o cliente informado id: ${id} não existe`);
+  if (!atual) falha(`A operação não foi executada pois o cliente informado id: ${id} não existe`, 404);
   const pendente = ativos(ler<PedidoSalvo>(CHAVE_PEDIDOS)).some((p) => p.clienteId === id && p.statusPedido === 'PENDENTE');
   if (pendente) falha(`O cliente de id: ${id} não pode ser excluído pois possui pedidos pendentes em aberto`);
   return substituir(CHAVE_CLIENTES, clientes, { ...atual, excluido: true });
@@ -96,6 +97,6 @@ export async function excluirClienteLocal(id: number): Promise<ClienteSalvo> {
 export async function reativarClienteLocal(id: number): Promise<ClienteSalvo> {
   const clientes = ler<ClienteSalvo>(CHAVE_CLIENTES);
   const atual = clientes.find((c) => c.id === id);
-  if (!atual) falha(`A operação não foi executada pois o cliente informado id: ${id} não existe`);
+  if (!atual) falha(`A operação não foi executada pois o cliente informado id: ${id} não existe`, 404);
   return substituir(CHAVE_CLIENTES, clientes, { ...atual, excluido: false });
 }

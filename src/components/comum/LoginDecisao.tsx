@@ -1,5 +1,6 @@
 /**
- * Login do colaborador na hora de decidir uma solicitação (desconto: GERENTE; crédito: FINANCEIRO).
+ * Login do colaborador na hora de decidir uma solicitação (desconto: GERENTE; crédito: FINANCEIRO) e na
+ * hora de alterar colaboradores (cadastrar, editar, desativar e reativar: GERENTE).
  *
  * O back não tem login nem sessão: cada decisão vai com usuário e senha (HTTP Basic). Para não pedir a
  * senha a cada clique, a tela guarda a credencial na MEMÓRIA depois da primeira decisão que deu certo
@@ -14,12 +15,15 @@ import { statusDoErro } from '../../services/api';
 import type { Credencial, TipoColaborador } from '../../types';
 import Modal from './Modal';
 
-/** Mensagem do erro de login em português claro (o back responde em inglês técnico no 401/403). */
-export function mensagemDoLogin(err: unknown, setor: TipoColaborador): string {
+/**
+ * Mensagem do erro de login em português claro (o back responde em inglês técnico no 401/403).
+ * `oQueFaz` completa "só quem é da Gerência ..." (padrão: o que o setor decide).
+ */
+export function mensagemDoLogin(err: unknown, setor: TipoColaborador, oQueFaz = DECIDE_SETOR[setor]): string {
   const status = statusDoErro(err);
   if (status === 401) return 'Usuário ou senha incorretos (ou o colaborador está desativado).';
   if (status === 403) {
-    return `Este colaborador não é ${DO_SETOR[setor]}: só quem é ${DO_SETOR[setor]} ${DECIDE_SETOR[setor]}.`;
+    return `Este colaborador não é ${DO_SETOR[setor]}: só quem é ${DO_SETOR[setor]} ${oQueFaz}.`;
   }
   return (err as Error).message;
 }
@@ -31,6 +35,8 @@ const ehErroDeLogin = (err: unknown) => {
 
 interface OpcoesDecisao<T> {
   setor: TipoColaborador;
+  /** Completa a mensagem do 403 ("só quem é da Gerência ..."). Padrão: o que o setor decide. */
+  oQueFaz?: string;
   /** Chama o back com a credencial. Devolve o nome de quem decidiu (o dono do usuário). */
   decidir: (item: T, credencial: Credencial) => Promise<{ nomeColaborador: string }>;
   /** Depois de decidir (aviso de sucesso, recarregar a lista, contador do menu). */
@@ -39,11 +45,11 @@ interface OpcoesDecisao<T> {
    * Erro que não é de login (ex.: 409, já foi decidida). A tela deve mostrar o aviso E recarregar a lista:
    * o back às vezes grava parte da decisão mesmo respondendo erro (ver README, bugs do back).
    */
-  aoFalhar: (mensagem: string) => void | Promise<void>;
+  aoFalhar: (mensagem: string, item: T) => void | Promise<void>;
 }
 
 /** Estado do login de uma tela de decisões. `pedir(item)` decide na hora ou abre o modal de login. */
-export function useDecisaoComLogin<T>({ setor, decidir, aoDecidir, aoFalhar }: OpcoesDecisao<T>) {
+export function useDecisaoComLogin<T>({ setor, oQueFaz, decidir, aoDecidir, aoFalhar }: OpcoesDecisao<T>) {
   const [logado, setLogado] = useState<{ credencial: Credencial; nome: string } | null>(null);
   const [aguardando, setAguardando] = useState<T | null>(null); // item esperando o login no modal
   const [erroLogin, setErroLogin] = useState<string | null>(null);
@@ -64,10 +70,10 @@ export function useDecisaoComLogin<T>({ setor, decidir, aoDecidir, aoFalhar }: O
       if (ehErroDeLogin(err)) {
         // A credencial guardada não vale mais: esquece e pede de novo, mostrando o motivo.
         setLogado(null);
-        setErroLogin(mensagemDoLogin(err, setor));
+        setErroLogin(mensagemDoLogin(err, setor, oQueFaz));
         setAguardando(item);
       } else {
-        aoFalhar((err as Error).message);
+        aoFalhar((err as Error).message, item);
       }
     } finally {
       setDecidindo(false);
@@ -76,21 +82,21 @@ export function useDecisaoComLogin<T>({ setor, decidir, aoDecidir, aoFalhar }: O
 
   async function confirmarLogin(credencial: Credencial) {
     if (aguardando === null) return;
+    const item = aguardando;
     setDecidindo(true);
     setErroLogin(null);
     try {
-      const item = aguardando;
       const r = await decidir(item, credencial);
       setLogado({ credencial, nome: r.nomeColaborador });
       setAguardando(null);
       await aoDecidir(item, r.nomeColaborador);
     } catch (err) {
       if (ehErroDeLogin(err)) {
-        setErroLogin(mensagemDoLogin(err, setor));
+        setErroLogin(mensagemDoLogin(err, setor, oQueFaz));
       } else {
         // A decisão deu erro (não de login): fecha o modal e deixa a tela avisar e recarregar.
         setAguardando(null);
-        aoFalhar((err as Error).message);
+        aoFalhar((err as Error).message, item);
       }
     } finally {
       setDecidindo(false);
@@ -130,6 +136,8 @@ interface LoginDecisaoModalProps {
   onCancelar: () => void;
   /** Resumo do que vai ser decidido (pedido, cliente, efeito). */
   children?: ReactNode;
+  /** Texto de ajuda acima dos campos (padrão: "a decisão fica registrada no nome dele"). */
+  dica?: ReactNode;
 }
 
 /** Modal que pede usuário e senha do colaborador antes de enviar a decisão. */
@@ -143,6 +151,7 @@ export function LoginDecisaoModal({
   onConfirmar,
   onCancelar,
   children,
+  dica,
 }: LoginDecisaoModalProps) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -163,8 +172,12 @@ export function LoginDecisaoModal({
       <form className="form" onSubmit={enviar}>
         {children && <div className="modal-corpo">{children}</div>}
         <p className="dica">
-          Informe o usuário e a senha de um colaborador <strong>{DO_SETOR[setor]}</strong>: a decisão fica registrada
-          no nome dele.
+          {dica ?? (
+            <>
+              Informe o usuário e a senha de um colaborador <strong>{DO_SETOR[setor]}</strong>: a decisão fica registrada
+              no nome dele.
+            </>
+          )}
         </p>
         <div className="form-grade">
           <label className="campo">
@@ -210,6 +223,21 @@ export function LoginDecisaoModal({
   );
 }
 
+/**
+ * Modo local sem VITE_SENHA_MOCK: os colaboradores de exemplo estão sem senha. O primeiro gerente com senha
+ * pode ser cadastrado em Colaboradores sem login (só no modo local).
+ */
+export function AvisoSenhaMock() {
+  if (!USAR_DADOS_LOCAIS || SENHA_MOCK_CONFIGURADA) return null;
+  return (
+    <p className="aviso">
+      Modo local sem VITE_SENHA_MOCK no arquivo .env: os colaboradores de exemplo estão sem senha. Preencha a variável
+      (veja o .env.example) e apague as chaves "nexus:*" do localStorage para recarregar os exemplos, ou cadastre um
+      gerente com senha em Colaboradores (enquanto nenhum gerente tiver senha, o cadastro não pede login).
+    </p>
+  );
+}
+
 /** Faixa "Decidindo como Fulano · Trocar" no topo da tela de decisões. */
 export function QuemDecide({
   logado,
@@ -225,10 +253,7 @@ export function QuemDecide({
       <>
         <p className="dica">Ao aprovar ou reprovar, o sistema pede o usuário e a senha de alguém {DO_SETOR[setor]}.</p>
         {USAR_DADOS_LOCAIS && !SENHA_MOCK_CONFIGURADA && (
-          <p className="aviso">
-            Modo local sem VITE_SENHA_MOCK no arquivo .env: os colaboradores de exemplo estão sem senha. Preencha a variável
-            (veja o .env.example) ou cadastre um colaborador {DO_SETOR[setor]} em Colaboradores.
-          </p>
+          <AvisoSenhaMock />
         )}
       </>
     );

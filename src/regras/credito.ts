@@ -1,6 +1,6 @@
 /**
  * Solicitação de crédito, igual ao PedidoService do back (criar, editarPedido, resolverSolicitacaoCredito,
- * finalizarPedido e deletar), commit 0e59624.
+ * finalizarPedido e deletar), commit 5b42a8d.
  *
  * Pedido a prazo com total acima do limite disponível do cliente não é recusado: nasce com o crédito
  * PENDENTE e `valorCreditoSolicitado` = total − limite, e espera o Financeiro. Enquanto pende, nada fica

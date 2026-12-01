@@ -4,7 +4,15 @@ import BotaoDestaque from '../components/comum/BotaoDestaque';
 import ConfirmarModal from '../components/comum/ConfirmarModal';
 import Modal from '../components/comum/Modal';
 import { ROTULO_STATUS_PRODUTO } from '../regras';
-import { cadastrarProduto, editarProduto, excluirProduto, listarProdutos, reporEstoque } from '../services/api';
+import {
+  cadastrarProduto,
+  editarProduto,
+  excluirProduto,
+  listarProdutos,
+  listarProdutosDesativados,
+  reativarProduto,
+  reporEstoque,
+} from '../services/api';
 import type { ProdutoListarResponse } from '../types';
 import { campo, moeda, type Mensagem } from '../utils';
 
@@ -19,6 +27,8 @@ const FORM_VAZIO = {
 
 export default function ProdutosTela() {
   const [produtos, setProdutos] = useState<ProdutoListarResponse[] | null>(null); // null = carregando
+  const [excluidos, setExcluidos] = useState<ProdutoListarResponse[]>([]);
+  const [erroExcluidos, setErroExcluidos] = useState(false);
   const [erroLista, setErroLista] = useState<string | null>(null);
   const [aviso, setAviso] = useState<Mensagem>(null);
 
@@ -40,7 +50,11 @@ export default function ProdutosTela() {
   async function carregar() {
     setErroLista(null);
     try {
-      setProdutos(await listarProdutos());
+      // Os excluídos só servem para reativar: se não vierem, a lista principal aparece igual.
+      const [ativos, desativados] = await Promise.all([listarProdutos(), listarProdutosDesativados().catch(() => null)]);
+      setProdutos(ativos);
+      setExcluidos(desativados ?? []);
+      setErroExcluidos(desativados === null);
     } catch (err) {
       setErroLista((err as Error).message);
       setProdutos([]);
@@ -122,6 +136,20 @@ export default function ProdutosTela() {
     }
   }
 
+  async function reativar(p: ProdutoListarResponse) {
+    setAviso(null);
+    setProcessando(true);
+    try {
+      await reativarProduto(p.id);
+      setAviso({ tipo: 'sucesso', texto: `Produto "${p.nome}" reativado.` });
+      await carregar();
+    } catch (err) {
+      setAviso({ tipo: 'erro', texto: (err as Error).message });
+    } finally {
+      setProcessando(false);
+    }
+  }
+
   async function confirmarExclusao() {
     if (!excluindo) return;
     setAviso(null);
@@ -188,6 +216,34 @@ export default function ProdutosTela() {
           </li>
         ))}
       </ul>
+
+      {erroExcluidos && <p className="dica">Não foi possível carregar os produtos excluídos (para reativar).</p>}
+      {excluidos.length > 0 && (
+        <>
+          <h2 className="subtitulo">Produtos excluídos</h2>
+          <p className="dica">Não aparecem nos pedidos novos. Reativando, o produto volta com o estoque que tinha.</p>
+          <ul className="itens">
+            {excluidos.map((p) => (
+              <li key={p.id} className="item inativo">
+                <div className="item-topo">
+                  <span className="item-titulo">{p.nome}</span>
+                  <span className="selo desativado">Excluído</span>
+                </div>
+                {p.descricao && <p className="item-info">{p.descricao}</p>}
+                <p className="item-info">
+                  Estoque: {p.estoque} · Venda: {moeda.format(Number(p.precoVenda))} · Aluguel:{' '}
+                  {moeda.format(Number(p.precoAluguel))}
+                </p>
+                <div className="acoes">
+                  <button type="button" className="secundario" disabled={processando} onClick={() => reativar(p)}>
+                    Reativar
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
 
       <Modal
         aberto={formAberto}
@@ -294,8 +350,8 @@ export default function ProdutosTela() {
             </p>
             <p>
               O produto sai da lista e não entra em pedidos novos. Os pedidos já feitos não mudam. Não é possível excluir
-              produto que esteja em pedido pendente ou em aluguel ainda não devolvido. O back ainda não tem como reativar
-              um produto excluído.
+              produto que esteja em pedido pendente ou em aluguel ainda não devolvido. Ele fica em "Produtos excluídos" e
+              pode ser reativado depois.
             </p>
           </>
         )}

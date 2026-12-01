@@ -52,10 +52,9 @@ export const podeEditar = (p: Pick<Pedido, 'statusPedido' | 'dataVencimento'>) =
 export const podeExcluir = podeEditar;
 
 /**
- * Devolução (PUT /pedidos/{id}/devolucao): o back aceita qualquer pedido com item de aluguel ainda
- * não devolvido. Sem os itens (detalhe não carregou), não dá para saber: o botão aparece e o back responde.
- * TRAVA DO FRONT: pedido REJEITADO não devolve. Ao reprovar o crédito o back já devolveu o estoque, mas não
- * marca os itens como devolvidos; devolver de novo somaria o estoque duas vezes (bug do back, avisado).
+ * Devolução (PUT /pedidos/{id}/devolucao): pedido com item de aluguel ainda não devolvido. Sem os itens
+ * (detalhe não carregou), não dá para saber: o botão aparece e o back responde.
+ * Pedido REJEITADO não devolve: ao reprovar o crédito o estoque já voltou (o back responde 409).
  */
 export function podeDevolver(p: Pick<Pedido, 'itens' | 'statusPedido'>): boolean {
   if (p.statusPedido === 'REJEITADO') return false;

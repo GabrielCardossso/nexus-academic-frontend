@@ -57,7 +57,7 @@ interface ColaboradorBackResumo {
   username: string;
   tipoColaborador: TipoColaborador;
 }
-/** dtos/PedidoDetailResponse.java (não traz as datas de decisão do desconto nem do crédito). */
+/** dtos/PedidoDetailResponse.java (as datas das decisões vêm desde o back 5b42a8d). */
 interface PedidoBackDetalhe {
   id: number;
   descricao: string | null;
@@ -67,6 +67,8 @@ interface PedidoBackDetalhe {
   valorCreditoSolicitado: number | null;
   dataCriacao: string;
   dataVencimento: string | null;
+  dataAtualizacaoDesconto?: string | null;
+  dataAtualizacaoCredito?: string | null;
   statusPedido: StatusPedido;
   statusAprovacaoDesconto: StatusAprovacaoDesconto;
   statusAprovacaoCredito: StatusAprovacaoCredito;
@@ -98,6 +100,8 @@ function doDetalhe(d: PedidoBackDetalhe): Pedido {
     valorTotal: Number(d.valorTotal),
     dataCriacao: d.dataCriacao,
     dataVencimento: d.dataVencimento,
+    dataAtualizacaoDesconto: d.dataAtualizacaoDesconto ?? null,
+    dataAtualizacaoCredito: d.dataAtualizacaoCredito ?? null,
     statusPedido: d.statusPedido,
     statusAprovacaoDesconto: d.statusAprovacaoDesconto,
     modalidadePagamento: d.modalidadePagamento,

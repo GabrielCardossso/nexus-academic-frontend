@@ -1,8 +1,9 @@
 /**
- * Colaboradores nos dados locais, iguais ao ColaboradorService do back: cadastrar, listar, editar, excluir e
- * reativar. Também o "login" das decisões (ColaboradorUserDetailsService + SecurityConf do back).
+ * Colaboradores nos dados locais, iguais ao ColaboradorService do back 5b42a8d: cadastrar, listar, editar,
+ * excluir e reativar. Também o "login" (ColaboradorUserDetailsService + SecurityConf do back): as decisões
+ * e as alterações de colaboradores (cadastrar, editar, desativar e reativar, só GERENTE).
  */
-import { MSG_LOGIN_401, MSG_LOGIN_403 } from '../../regras';
+import { MSG_LOGIN_401, MSG_LOGIN_403, MSG_SENHA_CURTA, SENHA_MINIMA } from '../../regras';
 import type { Colaborador, ColaboradorCriarRequest, ColaboradorEditarRequest, Credencial, TipoColaborador } from '../../types';
 import {
   ativos,
@@ -15,6 +16,14 @@ import {
   type ColaboradorSalvo,
 } from './armazenamento';
 import { cpfValido } from './validacao';
+
+const MSG_ULTIMO_GERENTE = 'A operação deixaria o sistema sem nenhum gerente ativo. Cadastre ou reative outro gerente antes';
+/** O sistema não pode ficar sem gerente: só ele cadastra, edita e reativa colaboradores (back 72fd757). */
+const ehUltimoGerente = (colaboradores: ColaboradorSalvo[]) => ativos(colaboradores).filter((c) => c.setor === 'GERENTE').length <= 1;
+
+/** Algum gerente ativo consegue entrar (tem senha)? */
+const gerenteComSenha = () =>
+  ativos(ler<ColaboradorSalvo>(CHAVE_COLABORADORES)).some((c) => c.setor === 'GERENTE' && !!c.password);
 
 const naoExiste = (id: number): never =>
   falha(`A operação não foi executada pois colaborador com id informado: ${id} não existe`, 404);
@@ -38,21 +47,27 @@ function validarCampos(dados: ColaboradorEditarRequest, exigirSenha: boolean) {
   if (!/^[^\s@]+@[^\s@]+$/.test(email)) falha('E-mail inválido.', 400);
   if (!username) falha('username: não deve estar em branco', 400);
   if (exigirSenha && !dados.password?.trim()) falha('password: não deve estar em branco', 400);
+  // @Size(min = 8) no criar e no editar (no editar, só quando a senha vem).
+  if (dados.password && dados.password.length < SENHA_MINIMA) falha(`password: ${MSG_SENHA_CURTA}`, 400);
   if (dados.setor !== 'GERENTE' && dados.setor !== 'FINANCEIRO') falha('tipoColaborador: use GERENTE, FINANCEIRO', 400);
   return { nome, cpf, email, username, setor: dados.setor };
 }
 
 /**
- * POST /colaboradores. O back não deixa repetir nome, e-mail nem usuário (entre os ativos; nome ou e-mail
- * de um desativado pede para reativar). CPF repetido o back NÃO confere no cadastro (só na edição): aqui
- * também não, para ficar igual; quem confere é a tela (trava do front, ver ColaboradoresTela).
+ * POST /colaboradores (só GERENTE). O back não deixa repetir nome, CPF, e-mail nem usuário entre os ativos;
+ * nome, e-mail ou CPF de um desativado pede para reativar.
  */
-export async function cadastrarColaboradorLocal(entrada: ColaboradorCriarRequest): Promise<Colaborador> {
+export async function cadastrarColaboradorLocal(entrada: ColaboradorCriarRequest, gerente?: Credencial): Promise<Colaborador> {
+  // O Spring Security confere o login antes de validar o corpo. Só no modo local: sem VITE_SENHA_MOCK os
+  // colaboradores de exemplo não têm senha e ninguém conseguiria entrar; enquanto nenhum gerente ativo tiver
+  // senha, o cadastro fica liberado para criar o primeiro.
+  if (gerenteComSenha()) autenticarLocal(gerente, 'GERENTE');
   const dados = validarCampos(entrada, true);
   const colaboradores = ler<ColaboradorSalvo>(CHAVE_COLABORADORES);
-  // O usuário também: no back ele é único no banco (inclusive desativados); reativar o antigo criaria dois iguais.
+  // O usuário também (no back desde o 72fd757): reativar o antigo criaria dois iguais.
   const desativado = colaboradores.find(
-    (c) => c.excluido && (c.nome === dados.nome || c.email === dados.email || c.username === dados.username),
+    (c) =>
+      c.excluido && (c.nome === dados.nome || c.email === dados.email || c.cpf === dados.cpf || c.username === dados.username),
   );
   if (desativado) {
     falha(
@@ -63,6 +78,9 @@ export async function cadastrarColaboradorLocal(entrada: ColaboradorCriarRequest
   const ativosAgora = ativos(colaboradores);
   if (ativosAgora.some((c) => c.nome === dados.nome)) {
     falha(`A operação não foi executada pois o colaborador: ${dados.nome} ja esta cadastrado no sistema`, 409);
+  }
+  if (ativosAgora.some((c) => c.cpf === dados.cpf)) {
+    falha(`O cpf informado já está cadastrado em outro colaborador. CPF:  ${dados.cpf}`, 409);
   }
   if (ativosAgora.some((c) => c.email === dados.email)) {
     falha(`O email informado já está cadastrado em outro colaborador. Email:  ${dados.email}`, 409);
@@ -76,13 +94,30 @@ export async function cadastrarColaboradorLocal(entrada: ColaboradorCriarRequest
 }
 
 /**
- * PUT /colaboradores/{id}/editar. Nome, CPF, e-mail e usuário não podem estar em outro colaborador ativo.
- * Senha vazia = mantém a atual. Trocar o setor muda na hora o que o colaborador pode decidir.
+ * PUT /colaboradores/{id}/editar (só GERENTE). Nome, CPF, e-mail e usuário não podem estar em outro
+ * colaborador ativo. Senha vazia = mantém a atual. Trocar o setor muda na hora o que ele pode fazer.
  */
-export async function editarColaboradorLocal(id: number, entrada: ColaboradorEditarRequest): Promise<Colaborador> {
+export async function editarColaboradorLocal(
+  id: number,
+  entrada: ColaboradorEditarRequest,
+  gerente?: Credencial,
+): Promise<Colaborador> {
+  autenticarLocal(gerente, 'GERENTE');
   const colaboradores = ler<ColaboradorSalvo>(CHAVE_COLABORADORES);
   const atual = ativos(colaboradores).find((c) => c.id === id) ?? naoExiste(id);
+  if (atual.setor === 'GERENTE' && entrada.setor !== 'GERENTE' && ehUltimoGerente(colaboradores)) falha(MSG_ULTIMO_GERENTE, 409);
   const dados = validarCampos(entrada, false);
+  // Nome, e-mail ou usuário de um desativado (diferente do atual) pede para reativar.
+  const desativado = colaboradores.find(
+    (c) =>
+      c.excluido &&
+      ((dados.nome !== atual.nome && c.nome === dados.nome) ||
+        (dados.email !== atual.email && c.email === dados.email) ||
+        (dados.username !== atual.username && c.username === dados.username)),
+  );
+  if (desativado) {
+    falha(`O colaborador informado está desativado. Utilize o endpoint PUT /colaboradores/${desativado.id}/reativar para reativá-lo`, 409);
+  }
   const outros = ativos(colaboradores).filter((c) => c.id !== id);
   if (outros.some((c) => c.nome === dados.nome)) {
     falha(`A operação não foi executada pois o colaborador: ${dados.nome} ja esta cadastrado no sistema`, 409);
@@ -101,15 +136,19 @@ export async function editarColaboradorLocal(id: number, entrada: ColaboradorEdi
   return semSenha(substituir(CHAVE_COLABORADORES, colaboradores, { ...atual, ...dados, password }));
 }
 
-/** DELETE /colaboradores/{id}: soft delete. As decisões antigas continuam com o nome dele; ele não entra mais. */
-export async function excluirColaboradorLocal(id: number): Promise<Colaborador> {
+/** DELETE /colaboradores/{id} (só GERENTE): soft delete. As decisões antigas continuam com o nome dele; ele não entra mais. */
+export async function excluirColaboradorLocal(id: number, gerente?: Credencial): Promise<Colaborador> {
+  const logado = autenticarLocal(gerente, 'GERENTE');
   const colaboradores = ler<ColaboradorSalvo>(CHAVE_COLABORADORES);
   const atual = ativos(colaboradores).find((c) => c.id === id) ?? naoExiste(id);
+  if (atual.username === logado.username) falha('O colaborador não pode desativar a si mesmo', 409);
+  if (atual.setor === 'GERENTE' && ehUltimoGerente(colaboradores)) falha(MSG_ULTIMO_GERENTE, 409);
   return semSenha(substituir(CHAVE_COLABORADORES, colaboradores, { ...atual, excluido: true }));
 }
 
-/** PUT /colaboradores/{id}/reativar. */
-export async function reativarColaboradorLocal(id: number): Promise<Colaborador> {
+/** PUT /colaboradores/{id}/reativar (só GERENTE). */
+export async function reativarColaboradorLocal(id: number, gerente?: Credencial): Promise<Colaborador> {
+  autenticarLocal(gerente, 'GERENTE');
   const colaboradores = ler<ColaboradorSalvo>(CHAVE_COLABORADORES);
   const atual = colaboradores.find((c) => c.id === id) ?? naoExiste(id);
   return semSenha(substituir(CHAVE_COLABORADORES, colaboradores, { ...atual, excluido: false }));

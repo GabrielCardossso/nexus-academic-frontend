@@ -2,9 +2,11 @@
  * ============================================================
  *  DADOS LOCAIS — o back-end "de mentira" no localStorage
  * ============================================================
- * Reproduz o back (repo LionT750/Nexus, branch main, commit 0e59624): mesmas regras, validações, mensagens
- * de erro e status HTTP (401/403 no login das decisões). As diferenças: devolve também os cadastros
- * desativados (para poder reativar) e segue a regra pretendida onde o back tem bug (ver o topo de pedidos.ts).
+ * Reproduz o back (repo LionT750/Nexus, branch main, commit 72fd757): mesmas regras, validações, mensagens
+ * de erro e status HTTP (401/403 no login das decisões e das alterações de colaboradores). A listagem de
+ * clientes e de colaboradores já traz os desativados juntos (no back, a tela junta GET /... e /desativados).
+ * Diferença de propósito: sem VITE_SENHA_MOCK, enquanto nenhum gerente tiver senha, o cadastro de
+ * colaborador não pede login (ver cadastrarColaboradorLocal).
  *
  *  - armazenamento.ts  chaves do localStorage, formato das "tabelas" e ajudantes comuns
  *  - validacao.ts      CNPJ e CPF

@@ -66,7 +66,7 @@ export default function FinanceiroTela({ onPendentesMudou }: FinanceiroTelaProps
     },
     aoFalhar: async (texto) => {
       setAviso({ tipo: 'erro', texto });
-      await carregar(); // o back pode ter gravado parte da decisão mesmo com erro
+      await carregar(); // mostra o estado real (ex.: outra pessoa decidiu antes)
       onPendentesMudou?.();
     },
   });
