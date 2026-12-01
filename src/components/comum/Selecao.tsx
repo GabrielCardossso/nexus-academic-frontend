@@ -215,7 +215,12 @@ export default function Selecao<T extends string>({
               className={`selecao-opcao ${i === ativa ? 'ativa' : ''} ${o.valor === value ? 'escolhida' : ''}`}
               onMouseEnter={() => !o.desabilitada && setAtiva(i)}
               onMouseDown={(e) => e.preventDefault()} // não tira o foco do botão
-              onClick={() => escolher(i)}
+              // preventDefault: a Selecao costuma ficar dentro de um <label>, que repassaria o clique ao botão e
+              // reabriria a lista logo depois de escolher.
+              onClick={(e) => {
+                e.preventDefault();
+                escolher(i);
+              }}
             >
               <span>{o.rotulo}</span>
               {o.detalhe && <small>{o.detalhe}</small>}
@@ -233,7 +238,10 @@ export default function Selecao<T extends string>({
                 className="selecao-limpar"
                 tabIndex={-1}
                 onMouseDown={(e) => e.preventDefault()} // não tira o foco do botão
-                onClick={limpar}
+                onClick={(e) => {
+                  e.preventDefault(); // mesmo motivo da opção: não deixar o <label> reabrir a lista
+                  limpar();
+                }}
               >
                 Limpar
               </button>
