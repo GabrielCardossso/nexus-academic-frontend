@@ -1,4 +1,4 @@
-/** Decisão de crédito nos dados locais, igual ao PedidoService.resolverSolicitacaoCredito do back (0e59624). */
+/** Decisão de crédito nos dados locais, igual ao PedidoService.resolverSolicitacaoCredito do back (5b42a8d). */
 import { hojeAAAAMMDD } from '../../regras';
 import type { Credencial, Decisao } from '../../types';
 import { ativos, falha } from './armazenamento';
@@ -42,6 +42,8 @@ export async function resolverCreditoLocal(
   } else {
     pedido.statusPedido = 'REJEITADO';
     devolverEstoque(pedido.itens, produtos);
+    // marcarAlugueisComoDevolvidos (back 72fd757): o estoque já voltou, então o aluguel conta como devolvido.
+    for (const i of pedido.itens) if (i.isAluguel && !i.dataDevolucao) i.dataDevolucao = hojeAAAAMMDD();
   }
 
   gravar(pedidos, clientes, produtos);

@@ -13,7 +13,9 @@ import {
   editarProdutoLocal,
   excluirProdutoLocal,
   listarAlugadosLocal,
+  listarProdutosDesativadosLocal,
   listarProdutosLocal,
+  reativarProdutoLocal,
   reporEstoqueLocal,
 } from '../dadosLocais';
 import { del, getLista, post, put } from './http';
@@ -45,19 +47,35 @@ export async function cadastrarProduto(produto: ProdutoCriarRequest): Promise<Pr
   return post<ProdutoCriarResponse>(ENDPOINTS.produtos, corpo);
 }
 
+const doBack = (p: ProdutoBackListar): ProdutoListarResponse => ({
+  id: p.id,
+  nome: p.nome,
+  descricao: p.descricao ?? '',
+  estoque: Number(p.estoque ?? 0),
+  precoVenda: Number(p.precoVenda ?? 0),
+  precoAluguel: Number(p.precoAluguel ?? 0),
+  status: p.statusProduto ?? null,
+});
+
 /** GET /produtos (só os não excluídos). */
 export async function listarProdutos(): Promise<ProdutoListarResponse[]> {
   if (USAR_DADOS_LOCAIS) return listarProdutosLocal();
-  const lista = await getLista<ProdutoBackListar>(ENDPOINTS.produtos);
-  return lista.map((p) => ({
-    id: p.id,
-    nome: p.nome,
-    descricao: p.descricao ?? '',
-    estoque: Number(p.estoque ?? 0),
-    precoVenda: Number(p.precoVenda ?? 0),
-    precoAluguel: Number(p.precoAluguel ?? 0),
-    status: p.statusProduto ?? null,
-  }));
+  return (await getLista<ProdutoBackListar>(ENDPOINTS.produtos)).map(doBack);
+}
+
+/** GET /produtos/desativados: os excluídos, para poder reativar. */
+export async function listarProdutosDesativados(): Promise<ProdutoListarResponse[]> {
+  if (USAR_DADOS_LOCAIS) return listarProdutosDesativadosLocal();
+  return (await getLista<ProdutoBackListar>(ENDPOINTS.produtosDesativados)).map(doBack);
+}
+
+/** PUT /produtos/{id}/reativar: o produto excluído volta para a lista e para os pedidos novos. */
+export async function reativarProduto(id: number): Promise<void> {
+  if (USAR_DADOS_LOCAIS) {
+    await reativarProdutoLocal(id);
+    return;
+  }
+  await put(ENDPOINTS.produtoReativar(id));
 }
 
 /** GET /produtos/listarAlugados: todos os itens de aluguel (devolvidos ou não). */
@@ -84,7 +102,7 @@ export async function reporEstoque(id: number, quantidade: number): Promise<numb
   return Number(r.estoque);
 }
 
-/** DELETE /produtos/{id} (soft delete: some da listagem; o back não tem reativar produto). */
+/** DELETE /produtos/{id} (soft delete: sai da listagem e vai para os desativados; dá para reativar). */
 export async function excluirProduto(id: number): Promise<void> {
   if (USAR_DADOS_LOCAIS) {
     await excluirProdutoLocal(id);

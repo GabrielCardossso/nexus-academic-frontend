@@ -62,11 +62,20 @@ export async function cadastrarCliente(cliente: ClienteCriarRequest): Promise<Cl
   return { id: r.id, name: r.name, email: r.email, categoria: r.classificacao, limiteCredito: Number(cliente.limiteCredito) };
 }
 
-/** GET /clientes. A situação (inadimplente) vem de GET /pedidos/vencidosEmAberto. */
+/**
+ * GET /clientes (ativos) + GET /clientes/desativados (com ativo: false, para a tela poder reativar; se essa
+ * rota falhar, a lista vem só com os ativos). A situação (inadimplente) vem de GET /pedidos/vencidosEmAberto.
+ */
 export async function listarClientes(): Promise<ClienteListarResponse[]> {
   if (USAR_DADOS_LOCAIS) return listarClientesLocal();
-  const [lista, vencidos] = await Promise.all([getLista<ClienteBackListar>(ENDPOINTS.clientes), listarPedidosVencidos()]);
-  return lista.map((c) => ({
+  const [lista, desativados, vencidos] = await Promise.all([
+    getLista<ClienteBackListar>(ENDPOINTS.clientes),
+    getLista<ClienteBackListar>(ENDPOINTS.clientesDesativados).catch((): ClienteBackListar[] => []),
+    listarPedidosVencidos(),
+  ]);
+  const ids = new Set(lista.map((c) => c.id));
+  return [...lista, ...desativados.filter((c) => !ids.has(c.id)).map((c) => ({ ...c, desativado: true }))].map((c) => ({
+    ...('desativado' in c ? { ativo: false } : {}),
     id: c.id,
     cnpj: c.cnpj,
     name: c.name,

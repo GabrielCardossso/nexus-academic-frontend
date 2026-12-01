@@ -2,7 +2,7 @@
  * Dados de exemplo (mock) para testar a tela sem back-end, carregados uma única vez quando o
  * localStorage está vazio (ver armazenamento.ts).
  *
- * Clientes, colaboradores e produtos são os MESMOS do back 0e59624 (entity/mock/*.java), com os mesmos ids
+ * Clientes, colaboradores e produtos são os MESMOS do back 5b42a8d (entity/mock/*.java), com os mesmos ids
  * (ordem de inserção). Todos os colaboradores entram com a senha de VITE_SENHA_MOCK (.env), a padrão do seed do back. O back não tem
  * pedidos de exemplo; os daqui cobrem os cenários da tela:
  *  1. VIP à vista com os 5% automáticos (pode finalizar)

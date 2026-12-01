@@ -77,8 +77,9 @@ export default function ClientesTela() {
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    setEnviando(true);
     setErroForm(null);
+    if (editandoId === null && !form.telefone.trim()) return setErroForm('Informe o telefone do cliente.');
+    setEnviando(true);
     try {
       const dados = { ...form, limiteCredito: Number(form.limiteCredito) };
       if (editandoId === null) await cadastrarCliente(dados);
@@ -197,7 +198,8 @@ export default function ClientesTela() {
             </label>
             <label className="campo">
               <span>Telefone</span>
-              <input name="telefone" type="tel" value={form.telefone} onChange={onChange} />
+              {/* O back exige telefone no cadastro (@NotBlank desde o 72fd757); na edição, não. */}
+              <input name="telefone" type="tel" value={form.telefone} onChange={onChange} required={editandoId === null} />
             </label>
             <label className="campo inteiro">
               <span>E-mail</span>

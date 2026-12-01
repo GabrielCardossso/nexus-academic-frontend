@@ -23,6 +23,7 @@ export const ENDPOINTS = {
   cliente: (id: number) => `${PREFIXO}/clientes/${id}`, // DELETE
   clienteEditar: (id: number) => `${PREFIXO}/clientes/${id}/editar`, // PUT
   clienteReativar: (id: number) => `${PREFIXO}/clientes/${id}/reativar`, // PUT
+  clientesDesativados: `${PREFIXO}/clientes/desativados`, // GET
 
   // Produtos (ProdutoRestController)
   produtos: `${PREFIXO}/produtos`, // POST cadastra, GET lista
@@ -30,12 +31,15 @@ export const ENDPOINTS = {
   produtoEditar: (id: number) => `${PREFIXO}/produtos/${id}/editar`, // PUT
   produtoAdicionarEstoque: `${PREFIXO}/produtos/adicionarEstoque`, // PUT
   produtosAlugados: `${PREFIXO}/produtos/listarAlugados`, // GET
+  produtosDesativados: `${PREFIXO}/produtos/desativados`, // GET (os excluídos)
+  produtoReativar: (id: number) => `${PREFIXO}/produtos/${id}/reativar`, // PUT
 
   // Colaboradores (ColaboradorRestController)
   colaboradores: `${PREFIXO}/colaboradores`, // POST cadastra, GET lista
   colaborador: (id: number) => `${PREFIXO}/colaboradores/${id}`, // DELETE
   colaboradorEditar: (id: number) => `${PREFIXO}/colaboradores/${id}/editar`, // PUT
   colaboradorReativar: (id: number) => `${PREFIXO}/colaboradores/${id}/reativar`, // PUT
+  colaboradoresDesativados: `${PREFIXO}/colaboradores/desativados`, // GET
 
   // Pedidos (PedidoRestController)
   pedidos: `${PREFIXO}/pedidos`, // POST cria, GET lista

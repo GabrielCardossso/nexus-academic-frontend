@@ -67,8 +67,7 @@ export default function DescontosTela({ onPendentesMudou }: DescontosTelaProps) 
     },
     aoFalhar: async (texto) => {
       setAviso({ tipo: 'erro', texto });
-      // O back pode ter gravado parte da decisão mesmo respondendo erro (ex.: aprovar desconto de um pedido
-      // que ele recusa por limite deixa o pedido REJEITADO; bug avisado ao Lucas): recarrega para mostrar o real.
+      // Recarrega para mostrar o estado real (ex.: outra pessoa decidiu antes, ou o pedido já foi pago).
       await carregar();
       onPendentesMudou?.();
     },
